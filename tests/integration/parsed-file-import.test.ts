@@ -9,6 +9,7 @@ import { MockEmbeddingProvider } from "../fixtures/mock-provider.js";
 import { ingest } from "../../src/core/ingest.js";
 import { FileWatcher, readWatchedFile } from "../../src/core/watcher.js";
 import { initLogger } from "../../src/logger.js";
+import { buildPdf, pdfLines } from "../fixtures/pdf.js";
 
 const DOCX_TEXT = "Quarterly revenue grew in the northern region";
 
@@ -90,9 +91,18 @@ describe("integration: directory ingest and watch use the parser registry", () =
     const rstPath = join(dir, "guide.rst");
     writeFileSync(rstPath, "Title\n=====\n\nSome reStructuredText.");
 
-    expect((await readWatchedFile(docxPath))?.trim()).toBe(DOCX_TEXT);
-    expect(await readWatchedFile(rstPath)).toContain("Some reStructuredText.");
+    expect((await readWatchedFile(docxPath))?.text.trim()).toBe(DOCX_TEXT);
+    expect((await readWatchedFile(rstPath))?.text).toContain("Some reStructuredText.");
     expect(await readWatchedFile(join(dir, "logo.png"))).toBeNull();
+  });
+
+  it("readWatchedFile gives the page start lines of a PDF", async () => {
+    const pdfPath = join(dir, "manual.pdf");
+    writeFileSync(pdfPath, buildPdf([pdfLines(["One a", "One b"]), pdfLines(["Two"])]));
+
+    const parsed = await readWatchedFile(pdfPath);
+    expect(parsed?.pageStartLines).toEqual([0, 3]);
+    expect(parsed?.text.split("\n")[3]).toBe("Two");
   });
 
   it("FileWatcher indexes the parsed DOCX text for a changed file", async () => {

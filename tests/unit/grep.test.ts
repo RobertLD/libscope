@@ -117,6 +117,17 @@ describe("grepDocument", () => {
       expect(matched(grep("ÉCOLE\nplain", { pattern: "école", ignoreCase: true }))).toEqual([1]);
     });
 
+    it("matches Greek sigma in any form when it ignores case", () => {
+      expect(matched(grep("ΟΔΟΣΑ\nplain", { pattern: "ΟΔΟΣ", ignoreCase: true }))).toEqual([1]);
+      expect(matched(grep("ΟΔΟΣ\nplain", { pattern: "οδοσ", ignoreCase: true }))).toEqual([1]);
+      expect(matched(grep("οδος\nplain", { pattern: "ΟΔΟΣ", ignoreCase: true }))).toEqual([1]);
+    });
+
+    it("matches regex syntax in a literal pattern as text when it ignores case", () => {
+      const lines = "a.b(c)*\naxb(c)*";
+      expect(matched(grep(lines, { pattern: "A.B(C)*", ignoreCase: true }))).toEqual([1]);
+    });
+
     it("removes the carriage return of CRLF content", () => {
       const result = grep("one\r\ntwo\r\nthree", { pattern: "two$", regex: true });
       expect(result.lineCount).toBe(3);

@@ -157,7 +157,7 @@ Every search result has a `citation` object. Each source of an `ask` answer has 
 ```
 
 - `headingPath` comes from the markdown headings (`#` to `###`) above the chunk.
-- `page` and `pageEnd` are set only for PDF files added from disk with `libscope add`. The folder watcher, connectors and other formats do not record pages.
+- `page` and `pageEnd` are set only for PDF files added from disk with `libscope add` or indexed by the folder watcher. Connectors and other formats do not record pages.
 - `source` gets the `#page=` anchor only when the URL has no `#` already. There are no heading anchors for web pages.
 - `label` leaves out a first heading that repeats the document title.
 

@@ -7,6 +7,7 @@ import type Database from "better-sqlite3";
 import { Script, createContext } from "node:vm";
 import { ValidationError } from "../errors.js";
 import { getDocument } from "./documents.js";
+import { escapeRegExp } from "./relevance.js";
 
 /** Longest time a regular expression may take to scan a document. */
 export const GREP_TIME_LIMIT_MS = 500;
@@ -111,31 +112,23 @@ function scanRegex(lines: string[], input: GrepInput, keep: number): Scan {
   return { total: found[0] ?? 0, hits };
 }
 
-/**
- * Index in `line` of the character whose lowercase form holds position `loweredOffset` of
- * `line.toLowerCase()`. The two differ when lowercasing changes the length of a character.
- */
-function originalOffset(line: string, loweredOffset: number): number {
-  let loweredEnd = 0;
-  let index = 0;
-  for (const char of line) {
-    loweredEnd += char.toLowerCase().length;
-    if (loweredEnd > loweredOffset) return index;
-    index += char.length;
-  }
-  return index;
+/** Index in a line where the literal `input.pattern` starts, or -1. */
+function literalFinder(input: GrepInput): (line: string) => number {
+  if (!input.ignoreCase) return (line) => line.indexOf(input.pattern);
+  const pattern = new RegExp(escapeRegExp(input.pattern), "iu");
+  return (line) => line.search(pattern);
 }
 
 function scanLiteral(lines: string[], input: GrepInput, keep: number): Scan {
-  const needle = input.ignoreCase ? input.pattern.toLowerCase() : input.pattern;
+  const find = literalFinder(input);
   const hits: Hit[] = [];
   let total = 0;
   lines.forEach((line, index) => {
-    const found = (input.ignoreCase ? line.toLowerCase() : line).indexOf(needle);
+    const found = find(line);
     if (found === -1) return;
     total++;
     if (hits.length >= keep) return;
-    hits.push({ index, offset: input.ignoreCase ? originalOffset(line, found) : found });
+    hits.push({ index, offset: found });
   });
   return { total, hits };
 }

@@ -243,6 +243,14 @@ describe("hybrid search", () => {
       expect(response.reranked).toBe(true);
     });
 
+    it("fills the pool to rerankTopN when the page is smaller", async () => {
+      seed(SIX);
+      const reranker = fakeReranker({ c5: 0.99 });
+      const response = await search({ reranker, rerankTopN: 6, limit: 1 });
+      expect(reranker.score.mock.calls[0]![1]).toHaveLength(6);
+      expect(ids(response)).toEqual(["c5"]);
+    });
+
     it("applies the per-document cap before the pool is filled", async () => {
       seed([
         ["a0", { doc: "A" }],
@@ -376,6 +384,19 @@ describe("hybrid search", () => {
       expect(superseded.score).toBeCloseTo(any.results[0]!.score * SUPERSEDED_PENALTY, 10);
       expect(superseded.scoreExplanation.boostFactors).toEqual(["superseded:x0.5"]);
       expect(any.results[0]!.scoreExplanation.boostFactors).toEqual([]);
+    });
+
+    it("moves a superseded hit with a negative vector score further down", async () => {
+      const chunks: Array<[string, Seed?]> = Array.from({ length: 15 }, (_, i) => [`c${i}`]);
+      chunks[14] = ["c14", { status: "superseded" }];
+      seed(chunks);
+      const any = await search({ documentStatus: "any", limit: 15 });
+      const response = await search({ limit: 15 });
+      const unpenalized = any.results.find((r) => r.chunkId === "c14")!;
+      const penalized = response.results.find((r) => r.chunkId === "c14")!;
+      expect(unpenalized.score).toBeLessThan(0);
+      expect(penalized.score).toBeCloseTo(unpenalized.score / SUPERSEDED_PENALTY, 10);
+      expect(ids(response).at(-1)).toBe("c14");
     });
 
     it("carries status, supersededBy and verifiedAt on each hit", async () => {
@@ -557,7 +578,7 @@ describe("keyword search (no vector table)", () => {
     const response = await search();
     const penalized = response.results.find((r) => r.chunkId === first)!;
     expect(penalized.scoreExplanation.boostFactors).toContain("superseded:x0.5");
-    expect(response.results.map((r) => r.chunkId)).toContain(second);
+    expect(ids(response)).toEqual([second, first]);
     const any = await search({ documentStatus: "any" });
     const unpenalized = any.results.find((r) => r.chunkId === first)!;
     expect(penalized.score).toBeCloseTo(unpenalized.score * SUPERSEDED_PENALTY, 10);

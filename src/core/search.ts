@@ -511,6 +511,12 @@ function lazyCount(
   );
 }
 
+/** `score` lowered by SUPERSEDED_PENALTY; a negative vector similarity moves further down. */
+function supersededScore(score: number): number {
+  if (score >= 0) return score * SUPERSEDED_PENALTY;
+  return score / SUPERSEDED_PENALTY;
+}
+
 /** Title boost, sort by score, then the penalty for superseded documents. */
 function rankResults(results: SearchResult[], options: SearchOptions): SearchResult[] {
   const boosted = applyTitleBoost(results, options.query);
@@ -520,7 +526,7 @@ function rankResults(results: SearchResult[], options: SearchOptions): SearchRes
     if (r.status !== "superseded") return r;
     return {
       ...r,
-      score: r.score * SUPERSEDED_PENALTY,
+      score: supersededScore(r.score),
       scoreExplanation: {
         ...r.scoreExplanation,
         boostFactors: [...r.scoreExplanation.boostFactors, `superseded:x${SUPERSEDED_PENALTY}`],
@@ -705,7 +711,12 @@ export async function searchDocuments(
 
   const overfetchFactor = 3;
   const maxCandidateLimit = 5000;
-  const candidateLimit = Math.min((offset + limit) * overfetchFactor, maxCandidateLimit);
+  const rerankPool =
+    options.reranker === undefined ? 0 : (options.rerankTopN ?? DEFAULT_RERANK_TOP_N);
+  const candidateLimit = Math.min(
+    Math.max((offset + limit) * overfetchFactor, rerankPool),
+    maxCandidateLimit,
+  );
 
   let hybrid: { merged: SearchResult[]; totalCount: number; method: SearchMethod } | undefined;
   try {

@@ -36,6 +36,11 @@ const LEADING_PUNCTUATION = new Set(`?,;:!${BRACKETS_AND_QUOTES}`);
 const TRAILING_PUNCTUATION = new Set(`?,;:!.${BRACKETS_AND_QUOTES}`);
 const REGEX_SYNTAX = /[.*+?^${}()|[\]\\/]/g;
 
+/** `text` as a regular expression that matches it literally. */
+export function escapeRegExp(text: string): string {
+  return text.replaceAll(REGEX_SYNTAX, String.raw`\$&`);
+}
+
 /** `word` without the sentence punctuation, brackets and quotes around it (`c++` and `.net` stay). */
 function trimPunctuation(word: string): string {
   const chars = [...word];
@@ -130,8 +135,7 @@ function hitsContaining(
 
 /** Matches `term` in a lowercased title as a whole word, not as part of a longer one. */
 function wholeWordMatcher(term: string): RegExp {
-  const literal = term.replaceAll(REGEX_SYNTAX, String.raw`\$&`);
-  return new RegExp(String.raw`(?<![\p{L}\p{N}])${literal}(?![\p{L}\p{N}])`, "u");
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])${escapeRegExp(term)}(?![\p{L}\p{N}])`, "u");
 }
 
 /**

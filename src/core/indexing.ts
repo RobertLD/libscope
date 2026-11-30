@@ -961,7 +961,8 @@ export function resolveSourceType(input: {
   return input.topic ? "topic" : "manual";
 }
 
-async function parseFile(parser: DocumentParser, buffer: Buffer): Promise<ParsedDocument> {
+/** Parse a file's bytes, with page start lines when the parser can give them. */
+export async function parseFile(parser: DocumentParser, buffer: Buffer): Promise<ParsedDocument> {
   if (parser.parseWithPages) return parser.parseWithPages(buffer);
   return { text: await parser.parse(buffer) };
 }
