@@ -68,8 +68,8 @@ vi.mock("onnxruntime-web", () => ({
   },
 }));
 
-const { getModelCacheDir, LOCAL_MODELS, LocalEmbeddingProvider } =
-  await import("../../src/providers/local.js");
+const { LOCAL_MODELS, LocalEmbeddingProvider } = await import("../../src/providers/local.js");
+const { getModelCacheDir } = await import("../../src/providers/model-files.js");
 const { initLogger } = await import("../../src/logger.js");
 
 /** Hidden state where the [CLS] vector is the first axis and every other token the second. */

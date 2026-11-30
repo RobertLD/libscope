@@ -12,7 +12,7 @@ import {
   writeEmbeddingIdentity,
 } from "./index-meta.js";
 
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 22;
 
 /** Model recorded by migration 20 for a vector index whose model is unknown. */
 export const PRE_2_0_1_MODEL = "unknown (built before libscope 2.0.1)";
@@ -361,6 +361,26 @@ const MIGRATIONS: Record<number, string> = {
       AND NOT EXISTS (SELECT 1 FROM index_meta WHERE key = 'embedding_model');
 
     INSERT INTO schema_version (version) VALUES (20);
+  `,
+  21: `
+    ALTER TABLE documents ADD COLUMN status TEXT NOT NULL DEFAULT 'current'
+      CHECK (status IN ('current', 'superseded', 'wrong'));
+    ALTER TABLE documents ADD COLUMN superseded_by TEXT REFERENCES documents(id) ON DELETE SET NULL
+      CHECK (superseded_by IS NULL OR (status = 'superseded' AND superseded_by != id));
+    ALTER TABLE documents ADD COLUMN verified_at TEXT;
+    CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status) WHERE status != 'current';
+    CREATE INDEX IF NOT EXISTS idx_documents_superseded_by ON documents(superseded_by)
+      WHERE superseded_by IS NOT NULL;
+
+    INSERT INTO schema_version (version) VALUES (21);
+  `,
+  22: `
+    ALTER TABLE chunks ADD COLUMN heading_path TEXT;
+    ALTER TABLE chunks ADD COLUMN page_start INTEGER CHECK (page_start IS NULL OR page_start >= 1);
+    ALTER TABLE chunks ADD COLUMN page_end INTEGER
+      CHECK (page_end IS NULL OR (page_start IS NOT NULL AND page_end >= page_start));
+
+    INSERT INTO schema_version (version) VALUES (22);
   `,
 };
 

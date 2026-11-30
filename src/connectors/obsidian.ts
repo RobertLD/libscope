@@ -4,9 +4,14 @@ import { join, relative, dirname, basename, extname, resolve } from "node:path";
 import type Database from "better-sqlite3";
 import type { EmbeddingProvider } from "../providers/embedding.js";
 import { indexDocument } from "../core/indexing.js";
-import { deleteDocument } from "../core/documents.js";
+import { deleteDocument, getDocument, updateDocument } from "../core/documents.js";
 import { createTopic } from "../core/topics.js";
-import { addTagsToDocument, createTag } from "../core/tags.js";
+import {
+  addTagsToDocument,
+  createTag,
+  getDocumentTags,
+  removeTagsFromDocument,
+} from "../core/tags.js";
 import { createLink, resolveDocumentByTitle } from "../core/links.js";
 import { getLogger } from "../logger.js";
 import { ValidationError } from "../errors.js";
@@ -275,14 +280,44 @@ function resolveTopicId(
   return undefined;
 }
 
-/** Safely delete the previous version of a document, ignoring already-deleted docs. */
-function safeDeletePrevious(db: Database.Database, docId: string | undefined): void {
+/**
+ * Delete the tracked document when it is stored under another URL. A document at the same URL
+ * is left for indexDocument to replace, which keeps its lifecycle.
+ */
+function deletePreviousAtOtherUrl(
+  db: Database.Database,
+  docId: string | undefined,
+  url: string,
+): void {
   if (!docId) return;
-  try {
-    deleteDocument(db, docId);
-  } catch {
-    // Document may have been manually deleted
+  const previous = db.prepare("SELECT url FROM documents WHERE id = ?").get(docId) as
+    { url: string | null } | undefined;
+  if (previous === undefined || previous.url === url) return;
+  deleteDocument(db, docId);
+}
+
+/**
+ * Bring a document that indexDocument kept (same URL and body) in line with the note's
+ * frontmatter: title, topic and removed tags. The document keeps its ID and lifecycle.
+ */
+async function applyFrontmatter(
+  db: Database.Database,
+  provider: EmbeddingProvider,
+  docId: string,
+  title: string,
+  topicId: string | undefined,
+  tags: string[],
+): Promise<void> {
+  const existing = getDocument(db, docId);
+  const newTopicId = topicId ?? null;
+  if (existing.title !== title || existing.topicId !== newTopicId) {
+    await updateDocument(db, provider, docId, { title, metadata: { topicId: newTopicId } });
   }
+  const wanted = new Set(tags.map((t) => t.trim().toLowerCase()));
+  const stale = getDocumentTags(db, docId)
+    .map((t) => t.name)
+    .filter((name) => !wanted.has(name));
+  if (stale.length > 0) removeTagsFromDocument(db, docId, stale);
 }
 
 /** Ensure tags exist and attach them to a document. */
@@ -352,17 +387,19 @@ async function processVaultFile(
       : basename(relPath, ".md");
 
   const topicId = resolveTopicId(db, relPath, parsed, config.topicMapping);
-  safeDeletePrevious(db, tracked?.docId);
+  const url = buildSource(config.vaultPath, relPath);
+  deletePreviousAtOtherUrl(db, tracked?.docId, url);
 
   const indexed = await indexDocument(db, provider, {
     title,
     content: parsed.body,
     sourceType: "manual",
     topicId,
-    url: buildSource(config.vaultPath, relPath),
+    url,
     submittedBy: "crawler",
   });
 
+  await applyFrontmatter(db, provider, indexed.id, title, topicId, parsed.tags);
   applyTags(db, indexed.id, parsed.tags, log);
   applyWikilinks(db, indexed.id, parsed.wikilinks, log);
 

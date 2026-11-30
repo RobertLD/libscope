@@ -7,6 +7,7 @@ import { findDuplicates } from "../dedup.js";
 import { exportKnowledgeBase, importFromBackup } from "../export.js";
 import { getOverview } from "../overview.js";
 import { reindex } from "../reindex.js";
+import { checkSources, type SourceCheckResult } from "../source-health.js";
 import { resolveTopicId } from "../topics.js";
 import { pruneExpiredDocuments } from "../ttl.js";
 import * as s from "./schemas.js";
@@ -134,6 +135,19 @@ export const restoreOperation = defineOperation({
   },
 });
 
+export const checkSourcesOperation = defineOperation({
+  name: "check-sources",
+  group: "admin",
+  summary: "List documents whose local source file is missing or unreadable",
+  input: z.object({ limit: s.limit(100, 10000) }),
+  annotations: { readOnly: true },
+  handler(ctx, input): SourceCheckResult {
+    assertLocalFilesAllowed(ctx, "Checking source files");
+    const { checked, problems } = checkSources(ctx.db);
+    return { checked, problemCount: problems.length, problems: problems.slice(0, input.limit) };
+  },
+});
+
 export const pruneExpiredOperation = defineOperation({
   name: "prune-expired",
   group: "admin",
@@ -225,6 +239,7 @@ export const adminOperations = [
   dedupeOperation,
   backupOperation,
   restoreOperation,
+  checkSourcesOperation,
   pruneExpiredOperation,
   bulkDeleteOperation,
   bulkRetagOperation,

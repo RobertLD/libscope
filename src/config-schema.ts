@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import { DEFAULT_LOCAL_MODEL, LOCAL_MODELS } from "./providers/local.js";
+import { DEFAULT_RERANK_TOP_N, RERANKER_MODEL } from "./providers/reranker.js";
 
 /** Metadata attached to each leaf of ConfigSchema. */
 export interface ConfigKeyMeta {
@@ -29,6 +30,7 @@ function leaf<T extends z.ZodType>(schema: T, meta: ConfigKeyMeta = {}): T {
 
 export const EMBEDDING_PROVIDERS = ["local", "ollama", "openai"] as const;
 export const LLM_PROVIDERS = ["auto", "openai", "anthropic", "ollama", "passthrough"] as const;
+export const RERANKERS = ["none", "local"] as const;
 export const LOG_LEVELS = ["debug", "info", "warn", "error", "silent"] as const;
 /** Values of `mcp.toolsets`. "core" is always on; "all" enables every optional toolset. */
 export const MCP_TOOLSET_SETTINGS = ["core", "admin", "all"] as const;
@@ -128,6 +130,26 @@ export const ConfigSchema = z.object({
   }),
   logging: z.object({
     level: leaf(z.enum(LOG_LEVELS).default("info").describe("Log level.")),
+  }),
+  search: z.object({
+    reranker: leaf(
+      z
+        .enum(RERANKERS)
+        .default("none")
+        .describe(
+          `Rerank the top search results with a local cross-encoder (${RERANKER_MODEL.model}, ` +
+            "about 90 MB, downloaded on first use).",
+        ),
+    ),
+    rerankTopN: leaf(
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .default(DEFAULT_RERANK_TOP_N)
+        .describe("How many top results the reranker scores."),
+    ),
   }),
   mcp: z.object({
     toolsets: leaf(

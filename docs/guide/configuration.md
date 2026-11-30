@@ -142,6 +142,16 @@ With `llm.provider` set to `auto`, this key alone selects Anthropic (when no Ope
 
 The `passthrough` provider does not call an LLM. `ask` then returns the retrieved context, and the caller (for example the assistant that called the MCP `ask` tool) writes the answer. `libscope doctor` shows which LLM `ask` will use.
 
+## Reranker
+
+`search.reranker` is `none` by default. Set it to `local` to rerank the top `search.rerankTopN` results (default 20, 1 to 100) of `search` and `ask` with a local cross-encoder model:
+
+```bash
+libscope config set search.reranker local
+```
+
+The model (about 90 MB) is downloaded into `~/.libscope/models` on the first reranked search. `libscope doctor` shows the model and whether it is downloaded. See [How Search Works](/guide/how-search-works#reranker).
+
 ## API keys
 
 LibScope reads each API key in this order:

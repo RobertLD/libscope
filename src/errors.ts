@@ -28,6 +28,13 @@ export class EmbeddingError extends LibScopeError {
   }
 }
 
+export class RerankerError extends LibScopeError {
+  constructor(message: string, cause?: unknown) {
+    super(message, "RERANKER_ERROR", cause);
+    this.name = "RerankerError";
+  }
+}
+
 export class ValidationError extends LibScopeError {
   constructor(message: string, cause?: unknown) {
     super(message, "VALIDATION_ERROR", cause);

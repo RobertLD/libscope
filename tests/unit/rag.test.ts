@@ -17,6 +17,7 @@ function makeSearchResult(overrides: Partial<SearchResult> = {}): SearchResult {
     chunkId: "chunk-1",
     title: "Test Doc",
     content: "Some content about testing.",
+    contentLength: 27,
     sourceType: "manual",
     library: null,
     version: null,
@@ -30,6 +31,17 @@ function makeSearchResult(overrides: Partial<SearchResult> = {}): SearchResult {
       boostFactors: [],
       details: "test",
     },
+    citation: {
+      title: "Test Doc",
+      headingPath: [],
+      page: null,
+      pageEnd: null,
+      source: null,
+      label: "Test Doc",
+    },
+    status: "current",
+    supersededBy: null,
+    verifiedAt: null,
     ...overrides,
   };
 }
@@ -67,8 +79,22 @@ describe("buildContextPrompt", () => {
 
 describe("extractSources", () => {
   it("maps search results to RagSource format", () => {
+    const citation = {
+      title: "Doc 1",
+      headingPath: ["Setup"],
+      page: 2,
+      pageEnd: 3,
+      source: "/docs/one.pdf#page=2",
+      label: "Doc 1 > Setup, pp. 2-3",
+    };
     const results = [
-      makeSearchResult({ documentId: "d1", title: "Doc 1", content: "chunk text", score: 0.9 }),
+      makeSearchResult({
+        documentId: "d1",
+        title: "Doc 1",
+        content: "chunk text",
+        score: 0.9,
+        citation,
+      }),
       makeSearchResult({ documentId: "d2", title: "Doc 2", content: "other text", score: 0.7 }),
     ];
 
@@ -80,12 +106,14 @@ describe("extractSources", () => {
       title: "Doc 1",
       chunk: "chunk text",
       score: 0.9,
+      citation,
     });
     expect(sources[1]).toEqual({
       documentId: "d2",
       title: "Doc 2",
       chunk: "other text",
       score: 0.7,
+      citation: results[1]?.citation,
     });
   });
 });

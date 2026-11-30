@@ -5,6 +5,7 @@ import type { DocumentView } from "../../src/core/document-view.js";
 import {
   formatAnswer,
   formatDocumentList,
+  formatDocumentMarked,
   formatDocumentView,
   formatIngestResult,
   formatOverview,
@@ -17,24 +18,7 @@ import {
   formatTaskCancel,
   formatTaskList,
 } from "../../src/mcp/format.js";
-
-function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
-  return {
-    documentId: "doc-1",
-    chunkId: "chunk-1",
-    title: "Doc One",
-    content: "chunk body",
-    sourceType: "manual",
-    library: null,
-    version: null,
-    topicId: null,
-    url: null,
-    score: 0.5,
-    avgRating: null,
-    scoreExplanation: { method: "vector", rawScore: 0.5, boostFactors: [], details: "" },
-    ...overrides,
-  };
-}
+import { makeCitation, makeSearchResult } from "../fixtures/search-results.js";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -58,20 +42,114 @@ const page = <T>(
   offset,
 });
 
+describe("MCP search output: confidence, relevance and status", () => {
+  const relevance = (
+    level: "high" | "medium" | "low",
+    termCoverage: number | null,
+    rerankScore: number | null,
+  ): SearchResult["relevance"] => ({ level, termCoverage, titleCoverage: 0, rerankScore });
+
+  it.each(["high", "medium"] as const)("shows the count with confidence %s", (confidence) => {
+    const text = formatSearchResults({
+      ...page([makeSearchResult()], 42),
+      confidence,
+      reranked: false,
+    });
+    expect(text.split("\n")[0]).toBe(
+      `Results 1-1 of 42 · confidence: ${confidence} — next page: offset 1`,
+    );
+    expect(text.split("\n")[1]).toBe("");
+  });
+
+  it("leaves out the count and explains a low confidence", () => {
+    const text = formatSearchResults({
+      ...page([makeSearchResult()], 4200),
+      confidence: "low",
+      reranked: false,
+    });
+    expect(text.split("\n").slice(0, 3)).toEqual([
+      "Results 1-1 · confidence: low — next page: offset 1",
+      "Weak match: no result contains most of the query terms.",
+      "",
+    ]);
+    expect(text).not.toContain("4200");
+  });
+
+  it("leaves out the count and explains confidence none", () => {
+    const text = formatSearchResults({
+      ...page([makeSearchResult(), makeSearchResult({ chunkId: "chunk-2" })], 2, 10),
+      confidence: "none",
+      reranked: true,
+    });
+    expect(text.split("\n").slice(0, 2)).toEqual([
+      "Results 11-12 · confidence: none",
+      "No match: the results below are the nearest content and are probably unrelated.",
+    ]);
+  });
+
+  it("keeps the plain header for an empty page and for a page without confidence", () => {
+    expect(formatSearchResults({ ...page([]), confidence: "none", reranked: false })).toBe(
+      "No results found.",
+    );
+    expect(formatSearchResults(page([makeSearchResult()], 3)).split("\n")[0]).toBe(
+      "Results 1-1 of 3 — next page: offset 1",
+    );
+  });
+
+  it("shows relevance in place of the score, with the rerank score when present", () => {
+    const text = formatSearchResults(
+      page([
+        makeSearchResult({ relevance: relevance("high", 0.75, 0.934) }),
+        makeSearchResult({ chunkId: "c2", relevance: relevance("medium", 0.5, null) }),
+        makeSearchResult({ chunkId: "c3", relevance: relevance("low", null, null), avgRating: 3 }),
+        makeSearchResult({ chunkId: "c4", relevance: relevance("high", null, 0.3) }),
+        makeSearchResult({ chunkId: "c5" }),
+      ]),
+    );
+    expect(text).toContain("[1] Doc One · relevance high (terms 75%, rerank 0.93)\n");
+    expect(text).toContain("[2] Doc One · relevance medium (terms 50%)\n");
+    expect(text).toContain("[3] Doc One · relevance low · rating 3.0/5\n");
+    expect(text).toContain("[4] Doc One · relevance high (rerank 0.30)\n");
+    expect(text).toContain("[5] Doc One · score 0.50\n");
+  });
+
+  it("shows status and verified date on the metadata line", () => {
+    const text = formatSearchResults(
+      page([
+        makeSearchResult({ status: "superseded", supersededBy: "doc-9" }),
+        makeSearchResult({ chunkId: "c2", status: "superseded" }),
+        makeSearchResult({ chunkId: "c3", status: "wrong" }),
+        makeSearchResult({ chunkId: "c4", library: "react", verifiedAt: "2026-01-02 03:04:05" }),
+      ]),
+    );
+    expect(text).toContain("chunkId: chunk-1 · status: superseded by doc-9\n");
+    expect(text).toContain("chunkId: c2 · status: superseded\n");
+    expect(text).toContain("chunkId: c3 · status: wrong\n");
+    expect(text).toContain("chunkId: c4 · react · verified 2026-01-02\n");
+  });
+});
+
 describe("MCP output formatting", () => {
   it("search results carry documentId, chunkId, metadata and context", () => {
     const text = formatSearchResults(
       page(
         [
-          makeResult({
+          makeSearchResult({
             library: "react",
             version: "18",
             url: "https://example.com",
+            citation: makeCitation({
+              headingPath: ["Setup"],
+              page: 3,
+              pageEnd: 4,
+              source: "https://example.com#page=3",
+              label: "Doc One > Setup, pp. 3-4",
+            }),
             avgRating: 4,
             contextBefore: [{ chunkId: "c0", content: "before text", chunkIndex: 0 }],
             contextAfter: [{ chunkId: "c2", content: "after text", chunkIndex: 2 }],
           }),
-          makeResult({ documentId: "doc-2", chunkId: "chunk-2", title: "Second" }),
+          makeSearchResult({ documentId: "doc-2", chunkId: "chunk-2", title: "Second" }),
         ],
         20,
         10,
@@ -80,13 +158,14 @@ describe("MCP output formatting", () => {
     expect(text).toMatch(/^Results 11-12 of 20 — next page: offset 12\n/);
     expect(text).toContain("[11] Doc One · score 0.50 · rating 4.0/5");
     expect(text).toContain(
-      "documentId: doc-1 · chunkId: chunk-1 · react v18 · https://example.com",
+      "documentId: doc-1 · chunkId: chunk-1 · react v18\n" +
+        "cite: Doc One > Setup, pp. 3-4 — https://example.com#page=3\n",
     );
     expect(text).toContain(
       "[context before]\nbefore text\nchunk body\n[context after]\nafter text",
     );
     expect(text).toContain("---\n[12] Second");
-    expect(text).toContain("documentId: doc-2 · chunkId: chunk-2");
+    expect(text).toContain("documentId: doc-2 · chunkId: chunk-2\ncite: Doc One\nchunk body");
   });
 
   it("an empty page past the end says so", () => {
@@ -95,16 +174,26 @@ describe("MCP output formatting", () => {
   });
 
   it("search header offers the next page when more results exist", () => {
-    expect(formatSearchResults(page([makeResult()], 5))).toMatch(
+    expect(formatSearchResults(page([makeSearchResult()], 5))).toMatch(
       /^Results 1-1 of 5 — next page: offset 1\n/,
     );
   });
 
   it("ask: passthrough context and LLM answers list sources with documentIds", () => {
-    const sources = [{ documentId: "doc-1", title: "Doc One", chunk: "x", score: 0.9 }];
+    const sources = [
+      {
+        documentId: "doc-1",
+        title: "Doc One",
+        chunk: "x",
+        score: 0.9,
+        citation: makeCitation({ page: 2, pageEnd: 2, label: "Doc One, p. 2" }),
+      },
+    ];
     const context = formatAnswer({ mode: "context", contextPrompt: "PROMPT", sources });
     expect(context).toMatch(/^Passthrough mode: no LLM was called/);
-    expect(context).toContain("PROMPT\n\nSources:\n- Doc One (documentId: doc-1, score 0.90)");
+    expect(context).toContain(
+      "PROMPT\n\nSources:\n- Doc One, p. 2 (documentId: doc-1, score 0.90)",
+    );
 
     const answer = formatAnswer({ mode: "answer", answer: "Yes.", sources: [], model: "m" });
     expect(answer).toBe("Yes.\n\n(model: m)");
@@ -132,6 +221,9 @@ describe("MCP output formatting", () => {
         submittedBy: "manual",
         createdAt: "c",
         updatedAt: "u",
+        status: "current",
+        supersededBy: null,
+        verifiedAt: null,
       },
       content: "body",
       contentLength: 4,
@@ -143,6 +235,23 @@ describe("MCP output formatting", () => {
     };
     const text = formatDocumentView(view);
     expect(text).toContain("documentId: doc-1 · library · lib · topic: topic-1");
+    expect(text).not.toContain("status:");
+    expect(text).not.toContain("verified:");
+
+    const marked = (document: Partial<DocumentView["document"]>): string =>
+      formatDocumentMarked({ ...view, document: { ...view.document, ...document } });
+    expect(marked({ status: "superseded", supersededBy: "doc-2" })).toContain(
+      "\nstatus: superseded by doc-2\nupdated: u",
+    );
+    expect(marked({ status: "superseded" })).toContain("\nstatus: superseded\nupdated: u");
+    expect(marked({ status: "wrong", verifiedAt: "2030-01-02 03:04:05" })).toContain(
+      "\nstatus: wrong\nverified: 2030-01-02 03:04:05\nupdated: u",
+    );
+    const verified = marked({ verifiedAt: "2030-01-02 03:04:05" });
+    expect(verified.startsWith("Marked.\n# Title\n")).toBe(true);
+    expect(verified).toContain("\nverified: 2030-01-02 03:04:05\nupdated: u");
+    expect(verified).not.toContain("status:");
+    expect(verified).not.toContain("body");
     expect(text).toContain("url: https://x.test");
     expect(text).toContain("rating: 2.0/5 (2 ratings, 1 suggested corrections)");
     expect(text).not.toContain("characters");
@@ -164,11 +273,42 @@ describe("MCP output formatting", () => {
           submittedBy: "manual",
           createdAt: "c",
           updatedAt: "u",
+          status: "current",
+          supersededBy: null,
+          verifiedAt: null,
           contentLength: 3,
         },
       ]),
     );
     expect(text).toBe("Documents 1-1 of 1\n- T (documentId: doc-1) library · lib v2");
+
+    const summary = {
+      documentId: "doc-1",
+      title: "T",
+      sourceType: "manual",
+      library: null,
+      version: null,
+      topicId: null,
+      url: null,
+      contentHash: null,
+      submittedBy: "manual",
+      createdAt: "c",
+      updatedAt: "u",
+      verifiedAt: null,
+      contentLength: 3,
+    };
+    const statuses = formatDocumentList(
+      page([
+        { ...summary, status: "superseded" as const, supersededBy: "doc-2" },
+        { ...summary, status: "superseded" as const, supersededBy: null },
+        { ...summary, status: "wrong" as const, supersededBy: null },
+      ]),
+    );
+    expect(statuses.split("\n").slice(1)).toEqual([
+      "- T (documentId: doc-1) manual · status: superseded by doc-2",
+      "- T (documentId: doc-1) manual · status: superseded",
+      "- T (documentId: doc-1) manual · status: wrong",
+    ]);
   });
 
   it("overview lists topics with IDs and the configured model", () => {

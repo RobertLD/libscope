@@ -7,6 +7,7 @@ import {
   bulkDeleteOperation,
   bulkMoveOperation,
   bulkRetagOperation,
+  checkSourcesOperation,
   createPackOperation,
   dedupeOperation,
   installPackOperation,
@@ -154,6 +155,70 @@ describe("pack and admin operations", () => {
       const mcp = makeContext({ db: t.db, surface: "mcp" });
       await expectValidationError(run(backupOperation, mcp.ctx, { outputPath }));
       await expectValidationError(run(restoreOperation, t.ctx, {}));
+    });
+  });
+
+  describe("check-sources", () => {
+    async function addFileDoc(name: string, present: boolean): Promise<string> {
+      const path = join(dir, name);
+      if (present) writeFileSync(path, name);
+      const doc = await indexDocument(t.db, t.provider, {
+        title: name,
+        content: `content of ${name}`,
+        sourceType: "manual",
+        url: path,
+      });
+      return doc.id;
+    }
+
+    it("reports documents whose local file is missing", async () => {
+      await addFileDoc("present.md", true);
+      const gone = await addFileDoc("gone.md", false);
+      await addDoc(t, "Inline");
+      const result = await run(checkSourcesOperation, t.ctx, {});
+      expect(result).toEqual({
+        checked: 2,
+        problemCount: 1,
+        problems: [
+          { documentId: gone, title: "gone.md", path: join(dir, "gone.md"), problem: "missing" },
+        ],
+      });
+    });
+
+    it("cuts the problems to limit and still counts them all", async () => {
+      const first = await addFileDoc("a.md", false);
+      const second = await addFileDoc("b.md", false);
+      await addFileDoc("c.md", false);
+      const result = await run(checkSourcesOperation, t.ctx, { limit: 2 });
+      expect(result.checked).toBe(3);
+      expect(result.problemCount).toBe(3);
+      expect(result.problems.map((p) => p.documentId)).toEqual([first, second]);
+    });
+
+    it("reports nothing for an empty knowledge base", async () => {
+      expect(await run(checkSourcesOperation, t.ctx, {})).toEqual({
+        checked: 0,
+        problemCount: 0,
+        problems: [],
+      });
+    });
+
+    it("is read-only, has no REST route and is refused on remote surfaces", async () => {
+      expect(checkSourcesOperation.annotations).toEqual({ readOnly: true });
+      expect(checkSourcesOperation.http).toBeUndefined();
+      for (const surface of ["mcp", "api"] as const) {
+        const remote = makeContext({ db: t.db, surface });
+        await expect(run(checkSourcesOperation, remote.ctx, {})).rejects.toThrow(
+          "Checking source files is only available from the CLI and SDK",
+        );
+      }
+      const sdk = makeContext({ db: t.db, surface: "sdk" });
+      expect((await run(checkSourcesOperation, sdk.ctx, {})).checked).toBe(0);
+    });
+
+    it("rejects limit 0 and a limit over the maximum", async () => {
+      await expectValidationError(run(checkSourcesOperation, t.ctx, { limit: 0 }));
+      await expectValidationError(run(checkSourcesOperation, t.ctx, { limit: 10001 }));
     });
   });
 

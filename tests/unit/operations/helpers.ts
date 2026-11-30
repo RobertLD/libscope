@@ -11,6 +11,7 @@ import {
   type Surface,
 } from "../../../src/core/operations/index.js";
 import type { LlmProvider } from "../../../src/core/rag.js";
+import type { Reranker } from "../../../src/providers/reranker.js";
 import { ValidationError } from "../../../src/errors.js";
 import { createTestDb } from "../../fixtures/test-db.js";
 import { MockEmbeddingProvider } from "../../fixtures/mock-provider.js";
@@ -37,6 +38,7 @@ export function makeContext(
     db?: Database.Database;
     surface?: Surface;
     llm?: LlmProvider | null;
+    reranker?: Reranker | null;
     config?: LibScopeConfig;
   } = {},
 ): TestContext {
@@ -49,6 +51,7 @@ export function makeContext(
     surface: options.surface ?? "cli",
     // Default: no LLM. Pass `llm: undefined` explicitly to use the configured one.
     llm: "llm" in options ? options.llm : null,
+    reranker: options.reranker,
   });
   return { db, provider, ctx };
 }

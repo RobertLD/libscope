@@ -6,8 +6,9 @@ import {
   type LibScopeConfig,
   type LlmSurface,
 } from "../config.js";
-import { searchDocuments, type SearchResult } from "./search.js";
+import { searchDocuments, type Citation, type SearchResult } from "./search.js";
 import { ConfigError, FetchError } from "../errors.js";
+import type { Reranker } from "../providers/reranker.js";
 
 export const DEFAULT_SYSTEM_PROMPT =
   "You are a helpful assistant. Answer based on the provided context. " +
@@ -25,6 +26,9 @@ export interface RagOptions {
   tags?: string[] | undefined;
   minRating?: number | undefined;
   systemPrompt?: string | undefined;
+  /** Rerank the retrieved chunks (see SearchOptions.reranker). */
+  reranker?: Reranker | undefined;
+  rerankTopN?: number | undefined;
 }
 
 export interface RagSource {
@@ -32,6 +36,7 @@ export interface RagSource {
   title: string;
   chunk: string;
   score: number;
+  citation: Citation;
 }
 
 export interface RagResult {
@@ -74,6 +79,7 @@ export function extractSources(results: SearchResult[]): RagSource[] {
     title: r.title,
     chunk: r.content,
     score: r.score,
+    citation: r.citation,
   }));
 }
 
@@ -148,6 +154,8 @@ async function retrieveResults(
     tags: options.tags,
     minRating: options.minRating,
     limit: options.topK ?? 5,
+    reranker: options.reranker,
+    rerankTopN: options.rerankTopN,
   });
   return results;
 }

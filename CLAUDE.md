@@ -94,7 +94,7 @@ src/
 │   ├── index.ts     # Program, global options (--json, --verbose, --log-level, --workspace), error handler; exports `program`
 │   └── commands/    # One file per command group; each exports register(program)
 ├── mcp/
-│   ├── server.ts    # createMcpServer(): tools generated from operations (11 core + admin toolset); runStdioServer()
+│   ├── server.ts    # createMcpServer(): tools generated from operations (13 core + admin toolset); runStdioServer()
 │   ├── format.ts    # Compact text output of each tool
 │   ├── errors.ts    # withErrorHandling(), errorResponse()
 │   └── main.ts      # stdio entry point (npm run serve)
@@ -107,14 +107,14 @@ src/
 ├── web/             # Dashboard server (server.ts) and page (dashboard.ts: do not edit)
 ├── lite/            # libscope/lite: createLite() preset of LibScope, createCodeChunker(), TreeSitterChunker, normalizeRawInput()
 ├── db/              # SQLite (schema.ts migrations, connection.ts, index-meta.ts embedding model of the index)
-├── providers/       # Embedding providers (local, ollama, openai)
+├── providers/       # Embedding providers (local, ollama, openai); reranker.ts (local cross-encoder)
 ├── registry/        # Git-backed pack registries (config, git, sync, publish, search, resolve, checksum)
 ├── connectors/      # notion, slack, confluence, onenote, obsidian, docs; registry.ts (types, saved connections, sync)
 ├── config-schema.ts # The zod config schema: keys, defaults, env var names, docs table (getConfigKeyTable)
 ├── config.ts        # loadConfig(), config get/set/unset, secrets.json
 ├── errors.ts        # Error hierarchy
 ├── logger.ts        # Pino logger (stderr)
-└── LibScope.ts      # SDK class: add/search/ask/askStream/overview + namespaces bound to operations
+└── LibScope.ts      # SDK class: add/search/ask/askStream/evaluate/overview + namespaces bound to operations
 scripts/gen-docs.mjs # Fills the generated blocks in docs/reference/*.md from dist/
 tests/
 ├── unit/            # Fast, mocked — test modules in isolation (operations: tests/unit/operations/)
@@ -139,6 +139,7 @@ All custom errors extend `LibScopeError` with a `code` property and optional `ca
 LibScopeError
   ├── DatabaseError
   ├── EmbeddingError
+  ├── RerankerError
   ├── ValidationError        (REST 400)
   ├── FetchError             (REST 502)
   ├── ConfigError
@@ -153,7 +154,7 @@ Always use the appropriate error subclass. MCP tool handlers are wrapped with `w
 ## Database
 
 - **Engine:** better-sqlite3 + sqlite-vec for vector search
-- **Schema version:** 19 (migrations in `src/db/schema.ts`)
+- **Schema version:** 22 (migrations in `src/db/schema.ts`)
 - **Adding migrations:** Increment `SCHEMA_VERSION`, add entry to `MIGRATIONS` object with the new version number as key
 - **Key tables:** documents, chunks, chunks_fts (FTS5), chunk_embeddings (vector), index_meta (embedding model of the index), topics, tags, ratings, document_links, saved_searches, webhooks, packs, schema_version. `connector_configs` is unused.
 
@@ -203,4 +204,4 @@ Use `getLogger()` from `src/logger.ts` (pino). Create child loggers with `create
 
 `src/config-schema.ts` is the one zod schema for every config key: defaults, validation, `config get/set/unset`, env var names and the docs table. `loadConfig()` merges with precedence: env vars > project `.libscope.json` > user `~/.libscope/config.json` > defaults. API keys (`openai.apiKey`, `anthropic.apiKey`) are read only from env vars and `~/.libscope/secrets.json`. 30-second cache TTL.
 
-Every key `section.field` has the env var `LIBSCOPE_<SECTION>_<FIELD>`. Key env vars: `LIBSCOPE_EMBEDDING_PROVIDER` (local|ollama|openai), `LIBSCOPE_EMBEDDING_MODEL`, `LIBSCOPE_EMBEDDING_URL`, `LIBSCOPE_LLM_PROVIDER` (auto|openai|anthropic|ollama|passthrough; default auto), `LIBSCOPE_LLM_MODEL`, `LIBSCOPE_LLM_URL`, `LIBSCOPE_OPENAI_API_KEY` (or `OPENAI_API_KEY`), `LIBSCOPE_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY`), `LIBSCOPE_MCP_TOOLSETS` (admin|all). Not config keys: `LIBSCOPE_WORKSPACE`, `LIBSCOPE_API_KEY` (REST auth), `LIBSCOPE_SECRET_KEY` (webhook secrets), `LIBSCOPE_VERBOSE`, `LIBSCOPE_GIT_TIMEOUT_MS`. Full list: `docs/reference/configuration.md`.
+Every key `section.field` has the env var `LIBSCOPE_<SECTION>_<FIELD>`. Key env vars: `LIBSCOPE_EMBEDDING_PROVIDER` (local|ollama|openai), `LIBSCOPE_EMBEDDING_MODEL`, `LIBSCOPE_EMBEDDING_URL`, `LIBSCOPE_LLM_PROVIDER` (auto|openai|anthropic|ollama|passthrough; default auto), `LIBSCOPE_LLM_MODEL`, `LIBSCOPE_LLM_URL`, `LIBSCOPE_SEARCH_RERANKER` (none|local; default none; key `search.reranker`), `LIBSCOPE_SEARCH_RERANK_TOP_N` (1 to 100; default 20; key `search.rerankTopN`), `LIBSCOPE_OPENAI_API_KEY` (or `OPENAI_API_KEY`), `LIBSCOPE_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY`), `LIBSCOPE_MCP_TOOLSETS` (admin|all). Not config keys: `LIBSCOPE_WORKSPACE`, `LIBSCOPE_API_KEY` (REST auth), `LIBSCOPE_SECRET_KEY` (webhook secrets), `LIBSCOPE_VERBOSE`, `LIBSCOPE_GIT_TIMEOUT_MS`. Full list: `docs/reference/configuration.md`.

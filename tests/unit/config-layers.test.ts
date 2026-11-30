@@ -92,6 +92,7 @@ describe("config layering (temp HOME and cwd)", () => {
       });
       expect(config.logging.level).toBe("info");
       expect(config.mcp).toEqual({ toolsets: [] });
+      expect(config.search).toEqual({ reranker: "none", rerankTopN: 20 });
       expect(config.database).toEqual({});
       expect(config.openai).toBeUndefined();
       expect(config.anthropic).toBeUndefined();
@@ -182,6 +183,14 @@ describe("config layering (temp HOME and cwd)", () => {
         allowSelfSignedCerts: true,
       });
       expect(config.logging.level).toBe("warn");
+    });
+
+    it("reads the search keys from LIBSCOPE_SEARCH_RERANKER and LIBSCOPE_SEARCH_RERANK_TOP_N", () => {
+      const config = load({
+        LIBSCOPE_SEARCH_RERANKER: "local",
+        LIBSCOPE_SEARCH_RERANK_TOP_N: "7",
+      });
+      expect(config.search).toEqual({ reranker: "local", rerankTopN: 7 });
     });
 
     it("LIBSCOPE_DATABASE_PATH sets database.path and expands ~", () => {
@@ -302,6 +311,20 @@ describe("config layering (temp HOME and cwd)", () => {
       const warn = spyWarn();
       expect(load({ LIBSCOPE_MCP_TOOLSETS: "admin,bogus" }).mcp?.toolsets).toEqual([]);
       expect(messages(warn).some((m) => m.includes("LIBSCOPE_MCP_TOOLSETS"))).toBe(true);
+    });
+
+    it("reads the search keys from a file", () => {
+      writeUserConfig({ search: { reranker: "local", rerankTopN: "5" } });
+      expect(load().search).toEqual({ reranker: "local", rerankTopN: 5 });
+    });
+
+    it("ignores invalid search values with a warning and keeps the defaults", () => {
+      const warn = spyWarn();
+      writeUserConfig({ search: { reranker: "remote", rerankTopN: 101 } });
+      expect(load().search).toEqual({ reranker: "none", rerankTopN: 20 });
+      expect(messages(warn).filter((m) => m.includes("invalid config value"))).toHaveLength(2);
+      expect(load({ LIBSCOPE_SEARCH_RERANKER: "cloud" }).search?.reranker).toBe("none");
+      expect(messages(warn).some((m) => m.includes("LIBSCOPE_SEARCH_RERANKER"))).toBe(true);
     });
 
     it("ignores an unknown embedding provider name in a file", () => {

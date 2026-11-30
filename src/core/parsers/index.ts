@@ -10,12 +10,21 @@ import { HtmlParser } from "./html.js";
 import { EpubParser } from "./epub.js";
 import { PptxParser } from "./pptx.js";
 
+/** Parsed text of a paginated document. */
+export interface ParsedDocument {
+  text: string;
+  /** Line index (into `text.split("\n")`) at which each page starts, when the format has pages. */
+  pageStartLines?: number[] | undefined;
+}
+
 /** Interface for document format parsers. */
 export interface DocumentParser {
   /** File extensions this parser handles (e.g. [".pdf", ".docx"]). */
   readonly extensions: string[];
   /** Parse a file buffer into plain text or markdown suitable for indexing. */
   parse(content: Buffer): Promise<string>;
+  /** Like {@link parse}, and also reports where each page starts. */
+  parseWithPages?(content: Buffer): Promise<ParsedDocument>;
 }
 
 const parsers: DocumentParser[] = [

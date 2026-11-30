@@ -19,6 +19,8 @@ export type {
   SearchOutput,
   AskInput,
   AskOutput,
+  EvaluateInput,
+  EvaluateOutput,
 } from "../LibScope.js";
 
 export {
@@ -44,7 +46,13 @@ export type { LibScopeConfig } from "../config.js";
 // Result element types.
 export type { ListResult, ProgressEvent } from "./operations/types.js";
 export type { DocumentSummary } from "./operations/documents.js";
-export type { SearchResult, ContextChunk, ScoreExplanation } from "./search.js";
+export type { DocumentStatus } from "./documents.js";
+export type { SourceCheckResult, SourceProblem } from "./source-health.js";
+export type { SearchResult, ContextChunk, ScoreExplanation, Citation } from "./search.js";
+export type { Relevance, RelevanceLevel, Confidence } from "./relevance.js";
+export type { SearchPage } from "./operations/search.js";
+export type { GrepResult, GrepLine } from "./grep.js";
+export type { EvalReport, EvalQuery, EvalQueryResult } from "./evaluation.js";
 export type {
   AnswerResult,
   PassthroughResult,

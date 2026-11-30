@@ -47,3 +47,14 @@ export function firstMarkdownHeading(text: string): string | undefined {
   }
   return undefined;
 }
+
+/** A markdown table row; backslashes and pipes in a cell are escaped, newlines become spaces. */
+export function markdownTableRow(cells: readonly string[]): string {
+  const escaped = cells.map((cell) =>
+    cell
+      .replaceAll("\\", String.raw`\\`)
+      .replaceAll("|", String.raw`\|`)
+      .replaceAll("\n", " "),
+  );
+  return `| ${escaped.join(" | ")} |`;
+}

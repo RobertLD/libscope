@@ -1,15 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm } from "node:fs/promises";
-import { availableParallelism, homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { pipeline } from "node:stream/promises";
-import type { InferenceSession, Tensor } from "onnxruntime-web";
 import { ConfigError, EmbeddingError } from "../errors.js";
 import type { EmbeddingProvider } from "./embedding.js";
 import { getLogger } from "../logger.js";
-import { forEachSequential, mapSequential } from "../utils/async.js";
-import { withRetry } from "../utils/retry.js";
+import { mapSequential } from "../utils/async.js";
+import { loadLocalModel, type LoadedModel, type ModelDownloadEvent } from "./model-files.js";
 
 /** A model that the local provider can run. */
 interface LocalModel {
@@ -65,26 +58,6 @@ export const LOCAL_MODELS: ReadonlyMap<string, LocalModel> = new Map([
 /** The key of LOCAL_MODELS used when `embedding.model` is not set. */
 export const DEFAULT_LOCAL_MODEL = "all-MiniLM-L6-v2";
 
-const TOKENIZER_FILE = "tokenizer.json";
-const TOKENIZER_CONFIG_FILE = "tokenizer_config.json";
-// Full precision: the quantized export's vectors drift from the original model's.
-const ONNX_FILE = "onnx/model.onnx";
-const MODEL_FILES = [TOKENIZER_FILE, TOKENIZER_CONFIG_FILE, ONNX_FILE];
-
-/** Download events while the model files are fetched (first use only). */
-export interface ModelDownloadEvent {
-  /** "progress" while a file downloads, then "ready" once all files are cached. */
-  status: "progress" | "ready";
-  file?: string | undefined;
-  /** Percent of `file` downloaded (status "progress"). */
-  progress?: number | undefined;
-}
-
-/** Directory where the local embedding models are cached (`~/.libscope/models`). */
-export function getModelCacheDir(): string {
-  return join(homedir(), ".libscope", "models");
-}
-
 /**
  * Truncate token ids that start with [CLS] and end with [SEP] to `maxTokens`,
  * keeping the final [SEP] as sentence-transformers does.
@@ -117,64 +90,6 @@ export function meanPoolNormalized(
 /** Vector of the first token, [CLS] (shape [tokens, dimensions], row-major), scaled to unit length. */
 export function clsPoolNormalized(hidden: Float32Array, dimensions: number): number[] {
   return scaleToUnitLength(Array.from(hidden.subarray(0, dimensions)));
-}
-
-/** Download one model file into the cache, through a temporary file of this download. */
-async function downloadModelFile(
-  model: LocalModel,
-  file: string,
-  dest: string,
-  onProgress: ((event: ModelDownloadEvent) => void) | undefined,
-): Promise<void> {
-  const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/${file}`;
-  const partial = `${dest}.${randomUUID()}.partial`;
-  await mkdir(dirname(dest), { recursive: true });
-  await withRetry(async () => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok || !res.body) {
-        throw new EmbeddingError(`Download of ${url} failed: HTTP ${res.status}`);
-      }
-      const total = Number(res.headers.get("content-length"));
-      let received = 0;
-      await pipeline(
-        res.body as AsyncIterable<Uint8Array>,
-        async function* (parts: AsyncIterable<Uint8Array>) {
-          for await (const part of parts) {
-            received += part.length;
-            if (onProgress && total > 0) {
-              onProgress({ status: "progress", file, progress: (received / total) * 100 });
-            }
-            yield part;
-          }
-        },
-        createWriteStream(partial),
-      );
-      await rename(partial, dest);
-    } catch (err) {
-      await rm(partial, { force: true }).catch(() => undefined);
-      throw err;
-    }
-  });
-}
-
-/**
- * The part of the @huggingface/tokenizers Tokenizer used here. The package's own type
- * declarations use extensionless imports, which do not resolve under NodeNext.
- */
-interface Tokenizer {
-  encode(text: string): { ids: number[] };
-}
-
-interface TokenizersModule {
-  Tokenizer: new (tokenizerJson: object, tokenizerConfig: object) => Tokenizer;
-}
-
-/** Tokenizer and inference session of the loaded model. */
-interface LoadedModel {
-  tokenizer: Tokenizer;
-  session: InferenceSession;
-  Tensor: typeof Tensor;
 }
 
 /**
@@ -222,34 +137,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
   private async loadModel(): Promise<LoadedModel> {
     const log = getLogger();
     log.info(`Loading local embedding model (${this.model})...`);
-    const modelDir = join(getModelCacheDir(), this.localModel.repo);
-    const missing = MODEL_FILES.filter((file) => !existsSync(join(modelDir, file)));
-    // One file at a time, so that download progress reports one file at a time.
-    await forEachSequential(missing, (file) =>
-      downloadModelFile(this.localModel, file, join(modelDir, file), this.onDownloadProgress),
-    );
-    if (missing.length > 0) this.onDownloadProgress?.({ status: "ready" });
-
-    // Dynamic imports so that commands without embeddings do not load the runtime.
-    const [{ Tokenizer }, ort] = await Promise.all([
-      import("@huggingface/tokenizers") as Promise<unknown> as Promise<TokenizersModule>,
-      import("onnxruntime-web"),
-    ]);
-    const [tokenizerJson, tokenizerConfig, onnx] = await Promise.all([
-      readFile(join(modelDir, TOKENIZER_FILE), "utf8"),
-      readFile(join(modelDir, TOKENIZER_CONFIG_FILE), "utf8"),
-      readFile(join(modelDir, ONNX_FILE)),
-    ]);
-    // The runtime's default is min(4, cores / 2) threads.
-    ort.env.wasm.numThreads = availableParallelism();
-    const loaded: LoadedModel = {
-      tokenizer: new Tokenizer(
-        JSON.parse(tokenizerJson) as object,
-        JSON.parse(tokenizerConfig) as object,
-      ),
-      session: await ort.InferenceSession.create(onnx),
-      Tensor: ort.Tensor,
-    };
+    const loaded = await loadLocalModel(this.localModel, this.onDownloadProgress);
     log.info("Local embedding model loaded successfully");
     return loaded;
   }

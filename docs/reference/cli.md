@@ -51,14 +51,14 @@ Every result shows document IDs (and chunk IDs for search hits), so you can pass
 
 Commands that select documents (`search`, `ask`, `docs list`, `searches save`, `bulk`) share these flags:
 
-| Flag                   | Description                                                    |
-| ---------------------- | -------------------------------------------------------------- |
-| `--topic <topic>`      | Topic ID or name                                               |
-| `--library <name>`     | Library name                                                   |
-| `--lib-version <version>` | Library version (not on `bulk`)                              |
-| `--source-type <type>` | `library`, `topic`, `manual` or `model-generated`              |
-| `--tags <a,b>`         | Only documents with all these tags                             |
-| `-n, --limit <n>`      | Maximum results (`ask`: chunks used as context; not on `bulk`) |
+| Flag                      | Description                                                    |
+| ------------------------- | -------------------------------------------------------------- |
+| `--topic <topic>`         | Topic ID or name                                               |
+| `--library <name>`        | Library name                                                   |
+| `--lib-version <version>` | Library version (not on `bulk`)                                |
+| `--source-type <type>`    | `library`, `topic`, `manual` or `model-generated`              |
+| `--tags <a,b>`            | Only documents with all these tags                             |
+| `-n, --limit <n>`         | Maximum results (`ask`: chunks used as context; not on `bulk`) |
 
 ## `libscope add`
 
@@ -125,23 +125,50 @@ Usage: `libscope search [query]`
 
 Search by meaning and keywords. With no query on a terminal, start interactive search.
 
-| Option                    | Description                                                     |
-| ------------------------- | --------------------------------------------------------------- |
-| `--related <id>`          | Find content similar to this document or chunk ID instead       |
-| `--topic <topic>`         | Only this topic (ID or name)                                    |
-| `--library <name>`        | Only this library                                               |
-| `--lib-version <version>` | Only this library version                                       |
-| `--source-type <type>`    | Only this source type (library, topic, manual, model-generated) |
-| `--tags <tags>`           | Only documents with all these tags (comma-separated)            |
-| `-n, --limit <n>`         | Maximum results                                                 |
-| `--offset <n>`            | Results to skip (paging)                                        |
-| `--min-rating <n>`        | Only documents rated at least this (1-5)                        |
-| `--max-per-doc <n>`       | At most this many chunks per document                           |
-| `--context <n>`           | Neighbouring chunks to show around each result (0-2)            |
+| Option                    | Description                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `--related <id>`          | Find content similar to this document or chunk ID instead                                                   |
+| `--topic <topic>`         | Only this topic (ID or name)                                                                                |
+| `--library <name>`        | Only this library                                                                                           |
+| `--lib-version <version>` | Only this library version                                                                                   |
+| `--source-type <type>`    | Only this source type (library, topic, manual, model-generated)                                             |
+| `--tags <tags>`           | Only documents with all these tags (comma-separated)                                                        |
+| `-n, --limit <n>`         | Maximum results                                                                                             |
+| `--offset <n>`            | Results to skip (paging)                                                                                    |
+| `--min-rating <n>`        | Only documents rated at least this (1-5)                                                                    |
+| `--max-per-doc <n>`       | At most this many chunks per document                                                                       |
+| `--context <n>`           | Neighbouring chunks to show around each result (0-2)                                                        |
+| `--any-status`            | Ignore document status: include wrong and do not lower superseded                                           |
+| `--no-rerank`             | Skip the configured reranker (search.reranker)                                                              |
+| `--detail <detail>`       | snippet: a short excerpt around the match; full: the whole chunk (default full). One of: `snippet`, `full`. |
 
 <!-- generated:end cli:search -->
 
 With no query and no `--related`, on a terminal, `search` starts interactive mode: type a query, see results, repeat. Type `quit`, `exit` or press Ctrl+D to leave. The filters given on the command line apply to every query.
+
+## `libscope eval`
+
+```bash
+libscope eval queries.json            # recall@5 and MRR for each query and overall
+libscope eval queries.json -k 10 --no-rerank
+libscope eval queries.json --json     # the full report, with the top documents of each query
+```
+
+<!-- generated:start cli:eval -->
+
+Usage: `libscope eval <file>`
+
+Run the queries of a JSON file against the index and report recall@k and MRR for their expected documents.
+
+| Option         | Description                                                       |
+| -------------- | ----------------------------------------------------------------- |
+| `-k <n>`       | Documents per query that count (default 5, max 50)                |
+| `--any-status` | Ignore document status: include wrong and do not lower superseded |
+| `--no-rerank`  | Skip the configured reranker (search.reranker)                    |
+
+<!-- generated:end cli:eval -->
+
+The file holds a JSON array of `{ "query", "expected" }` objects, or an object with a `queries` array. See [Evaluating Search](/guide/evaluating-search).
 
 ## `libscope ask`
 
@@ -187,6 +214,7 @@ List documents, newest first.
 | `--source-type <type>`    | Only this source type (library, topic, manual, model-generated) |
 | `--tags <tags>`           | Only documents with all these tags (comma-separated)            |
 | `-n, --limit <n>`         | Maximum results                                                 |
+| `--status <status>`       | Only this status (current, superseded, wrong)                   |
 | `--offset <n>`            | Documents to skip (paging)                                      |
 
 ### `libscope docs show <documentId>`
@@ -197,6 +225,17 @@ Show a document with its tags, links and ratings.
 | ------------------ | -------------------------------------------- |
 | `--offset <n>`     | Start the content at this character          |
 | `--max-length <n>` | Show at most this many characters of content |
+
+### `libscope docs grep <documentId> <pattern>`
+
+Show the lines of a document that contain a text or match a regular expression.
+
+| Option                  | Description                                                      |
+| ----------------------- | ---------------------------------------------------------------- |
+| `-E, --regex`           | Read the pattern as a regular expression (default: literal text) |
+| `-i, --ignore-case`     | Match upper and lower case alike                                 |
+| `-C, --context <n>`     | Lines to show around each match (default 2, max 10)              |
+| `-m, --max-matches <n>` | Matching lines to show (default 50, max 200)                     |
 
 ### `libscope docs history <documentId>`
 
@@ -216,6 +255,18 @@ Change a document's title, content, metadata or tags.
 | `--url <url>`             | New URL                                       |
 | `--topic <topic>`         | New topic (ID or name)                        |
 | `--tags <tags>`           | Replace the tags with these (comma-separated) |
+
+### `libscope docs mark <documentId>`
+
+Mark a document verified, superseded (optionally by another document) or wrong.
+
+| Option                         | Description                                      |
+| ------------------------------ | ------------------------------------------------ |
+| `--status <status>`            | New status (current, superseded, wrong)          |
+| `--superseded-by <documentId>` | Replacement document (implies status superseded) |
+| `--no-superseded-by`           | Remove the replacement and keep the status       |
+| `--verified`                   | Record now as the time the content was checked   |
+| `--unverified`                 | Clear the verified time                          |
 
 ### `libscope docs delete <documentId>`
 
@@ -281,6 +332,13 @@ Suggest tags from a document's content.
 | `-n, --limit <n>` | Maximum suggestions |
 
 <!-- generated:end cli:docs -->
+
+`docs grep` prints the matching lines of one document in `grep -n` style: `12: text` for a match, `13- text` for a context line, and `--` between groups of lines.
+
+```bash
+libscope docs grep <documentId> "E100"                # literal text, 2 lines of context
+libscope docs grep <documentId> "^E\d{3}" -E -i -C 0  # regular expression, no context
+```
 
 `docs update --tags` replaces all tags. Changing the content re-chunks and re-embeds the document.
 
@@ -675,7 +733,7 @@ Print the effective value of a key (API keys are masked).
 
 ### `libscope config set <key> <value>`
 
-Set a key in the user config file. Keys: embedding.provider, embedding.model, embedding.url, embedding.dimensions, llm.provider, llm.model, llm.url, openai.apiKey, anthropic.apiKey, database.path, indexing.maxDocumentSize, indexing.allowPrivateUrls, indexing.allowSelfSignedCerts, logging.level, mcp.toolsets. API keys are written to ~/.libscope/secrets.json (mode 0600), never to config.json.
+Set a key in the user config file. Keys: embedding.provider, embedding.model, embedding.url, embedding.dimensions, llm.provider, llm.model, llm.url, openai.apiKey, anthropic.apiKey, database.path, indexing.maxDocumentSize, indexing.allowPrivateUrls, indexing.allowSelfSignedCerts, logging.level, search.reranker, search.rerankTopN, mcp.toolsets. API keys are written to ~/.libscope/secrets.json (mode 0600), never to config.json.
 
 ### `libscope config unset <key>`
 

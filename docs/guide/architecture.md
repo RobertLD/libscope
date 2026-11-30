@@ -45,21 +45,21 @@ This guide explains how LibScope is structured internally. It is for contributor
 | `graph.ts`, `tags.ts`, `topics.ts`      | Knowledge graph, tags, topics                                                                                                              |
 | `searches.ts`, `packs.ts`               | Saved searches, knowledge packs                                                                                                            |
 | `registries.ts`, `connectors.ts`        | Git pack registries, saved connector connections                                                                                           |
-| `admin.ts`, `analytics.ts`              | Overview, reindex, dedupe, backup/restore, prune, bulk changes; search analytics                                                           |
+| `admin.ts`, `analytics.ts`              | Overview, reindex, dedupe, backup/restore, source check, prune, bulk changes; search analytics                                             |
 | `webhooks.ts`, `tasks.ts`               | Webhooks, background tasks                                                                                                                 |
 
 `runOperation` validates the input (a zod error becomes a `ValidationError` that names the operation and the field), runs the operation's `validate` hook, and calls the handler. `startOperationTask` does the same validation at once, then runs the handler as a background task in the shared task registry (`src/core/tasks.ts`) and returns the task.
 
 ### Surfaces
 
-| Surface         | Files                                                           | How it uses the operations                                                                                                                                                                                                                                                                                                       |
-| --------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CLI             | `src/cli/index.ts`, `src/cli/commands/*.ts`                     | Each command file exports `register(program)`. A command maps its arguments and flags to the operation input and calls `run(op, input, format)` from `src/cli/run.ts`, which prints JSON with `--json` or the human format. `src/cli/errors.ts` is the one error handler. `program` is exported for tests and docs.              |
-| MCP server      | `src/mcp/server.ts`, `src/mcp/main.ts`, `src/mcp/format.ts`     | `createMcpServer()` registers each tool from an operation: the input schema, the description (the summary) and the annotations come from the operation. It registers the 11 core tools, and the admin toolset when `mcp.toolsets` enables it. `main.ts` runs it on stdio. Importing `server.ts` starts nothing.                  |
-| REST API        | `src/api/routes.ts`, `src/api/adapter.ts`, `src/api/openapi.ts` | `API_ROUTES` has one route per operation that declares `http`, plus `/openapi.json` and `/api/v1/health`. A `longRunning` operation answers `202` with a task ID. `buildOpenApiSpec(API_ROUTES)` generates the OpenAPI 3.1 document from the input schemas.                                                                      |
-| Web dashboard   | `src/web/server.ts`, `src/web/dashboard.ts`                     | The dashboard's JSON routes run operations and reshape the results for the dashboard page.                                                                                                                                                                                                                                       |
-| SDK             | `src/LibScope.ts`, `src/core/index.ts`                          | `LibScope` has top-level methods (`add`, `search`, `ask`, `askStream`, `overview`) and namespaces (`docs`, `topics`, `tags`, `links`, `searches`, `packs`, `registries`, `connectors`, `tasks`, `admin`, `analytics`, `webhooks`). The `NAMESPACES` table binds each method to an operation, and the types come from its schema. |
-| `libscope/lite` | `src/lite/`                                                     | `createLite()` is a preset of `LibScope` that does not read config files. It also exports a tree-sitter code chunker and `normalizeRawInput()`. It does not import the CLI, the MCP server or the connectors.                                                                                                                    |
+| Surface         | Files                                                           | How it uses the operations                                                                                                                                                                                                                                                                                                                   |
+| --------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI             | `src/cli/index.ts`, `src/cli/commands/*.ts`                     | Each command file exports `register(program)`. A command maps its arguments and flags to the operation input and calls `run(op, input, format)` from `src/cli/run.ts`, which prints JSON with `--json` or the human format. `src/cli/errors.ts` is the one error handler. `program` is exported for tests and docs.                          |
+| MCP server      | `src/mcp/server.ts`, `src/mcp/main.ts`, `src/mcp/format.ts`     | `createMcpServer()` registers each tool from an operation: the input schema, the description (the summary) and the annotations come from the operation. It registers the 13 core tools, and the admin toolset when `mcp.toolsets` enables it. `main.ts` runs it on stdio. Importing `server.ts` starts nothing.                              |
+| REST API        | `src/api/routes.ts`, `src/api/adapter.ts`, `src/api/openapi.ts` | `API_ROUTES` has one route per operation that declares `http`, plus `/openapi.json` and `/api/v1/health`. A `longRunning` operation answers `202` with a task ID. `buildOpenApiSpec(API_ROUTES)` generates the OpenAPI 3.1 document from the input schemas.                                                                                  |
+| Web dashboard   | `src/web/server.ts`, `src/web/dashboard.ts`                     | The dashboard's JSON routes run operations and reshape the results for the dashboard page.                                                                                                                                                                                                                                                   |
+| SDK             | `src/LibScope.ts`, `src/core/index.ts`                          | `LibScope` has top-level methods (`add`, `search`, `ask`, `askStream`, `evaluate`, `overview`) and namespaces (`docs`, `topics`, `tags`, `links`, `searches`, `packs`, `registries`, `connectors`, `tasks`, `admin`, `analytics`, `webhooks`). The `NAMESPACES` table binds each method to an operation, and the types come from its schema. |
+| `libscope/lite` | `src/lite/`                                                     | `createLite()` is a preset of `LibScope` that does not read config files. It also exports a tree-sitter code chunker and `normalizeRawInput()`. It does not import the CLI, the MCP server or the connectors.                                                                                                                                |
 
 ### Startup
 
@@ -112,6 +112,7 @@ src/
 │   ├── ingest.ts             # add content, files, directories, URLs, repositories
 │   ├── indexing.ts           # chunking and embedding
 │   ├── search.ts             # hybrid vector + FTS5 search
+│   ├── relevance.ts          # query terms, relevance level of a hit, confidence of a page
 │   ├── rag.ts                # ask: LLM answer or passthrough context
 │   ├── documents.ts          # document CRUD
 │   ├── document-view.ts      # document with tags, links, ratings; content paging
@@ -139,6 +140,7 @@ src/
 │   ├── saved-searches.ts     # saved searches
 │   ├── workspace.ts          # workspaces
 │   ├── export.ts             # backup and restore
+│   ├── source-health.ts      # documents whose local source file is missing (doctor)
 │   ├── ttl.ts                # expiry of documents (prune-expired)
 │   ├── index.ts              # package root exports
 │   └── parsers/              # markdown, text, pdf, word, epub, pptx, html, csv, json, yaml
@@ -152,6 +154,8 @@ src/
 │   ├── index.ts              # createEmbeddingProvider() from config
 │   ├── dimensions.ts         # vector sizes of known models
 │   ├── local.ts              # local models (all-MiniLM-L6-v2, bge) on onnxruntime-web (WebAssembly)
+│   ├── model-files.ts        # model download into ~/.libscope/models, tokenizer and ONNX session loading
+│   ├── reranker.ts           # Reranker interface, local cross-encoder, createReranker() from config
 │   ├── ollama.ts             # Ollama HTTP API
 │   └── openai.ts             # OpenAI embeddings API
 ├── registry/                 # git pack registries: config, git, sync, search, resolve, publish, checksum
@@ -184,6 +188,7 @@ All errors extend `LibScopeError`, which has a `code` string and an optional `ca
 LibScopeError
   ├── DatabaseError
   ├── EmbeddingError
+  ├── RerankerError          # the reranker model failed to load or run
   ├── ValidationError        # bad input; REST 400
   ├── FetchError             # a fetched URL failed; REST 502
   ├── ConfigError            # misconfiguration, with the setting to change
@@ -212,14 +217,14 @@ interface EmbeddingProvider {
 
 ### Database Migrations
 
-Migrations are in `src/db/schema.ts`. The current schema version is 19.
+Migrations are in `src/db/schema.ts`. The current schema version is 22.
 
 ```typescript
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 21;
 
 const MIGRATIONS: Record<number, string> = {
   // ...
-  19: "...",
+  21: "...",
 };
 ```
 
@@ -289,11 +294,11 @@ Question
 
 ## Database Schema
 
-Key tables (schema version 19):
+Key tables (schema version 22):
 
 | Table               | Purpose                                             |
 | ------------------- | --------------------------------------------------- |
-| `documents`         | Document metadata and content                       |
+| `documents`         | Document metadata, content and lifecycle status     |
 | `chunks`            | Document chunks                                     |
 | `chunk_embeddings`  | Vector table (sqlite-vec): one embedding per chunk  |
 | `chunks_fts`        | FTS5 full-text index                                |

@@ -236,6 +236,188 @@ describe("export/backup", () => {
     });
   });
 
+  describe("chunk structure in backups", () => {
+    const structureOf = (target: Database.Database): unknown =>
+      target
+        .prepare("SELECT heading_path, page_start, page_end FROM chunks WHERE id = 'chunk-1'")
+        .get();
+
+    it("round-trips the heading path and pages of a chunk", () => {
+      db.prepare(
+        "UPDATE chunks SET heading_path = ?, page_start = 2, page_end = 3 WHERE id = 'chunk-1'",
+      ).run('["Hooks","Rules"]');
+      const backupPath = join(tempDir, "structure.json");
+      exportKnowledgeBase(db, backupPath);
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(structureOf(newDb)).toEqual({
+        heading_path: '["Hooks","Rules"]',
+        page_start: 2,
+        page_end: 3,
+      });
+      newDb.close();
+    });
+
+    it("restores chunks of a backup written before the columns existed", () => {
+      const backupPath = join(tempDir, "old-chunks.json");
+      const data = exportKnowledgeBase(db, backupPath);
+      for (const chunk of data.chunks) {
+        delete chunk.heading_path;
+        delete chunk.page_start;
+        delete chunk.page_end;
+      }
+      writeFileSync(backupPath, JSON.stringify(data), "utf-8");
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(structureOf(newDb)).toEqual({ heading_path: null, page_start: null, page_end: null });
+      newDb.close();
+    });
+  });
+
+  describe("document lifecycle in backups", () => {
+    const insertDoc = (target: Database.Database, id: string): void => {
+      target
+        .prepare(
+          "INSERT INTO documents (id, source_type, title, content) VALUES (?, 'manual', ?, ?)",
+        )
+        .run(id, id, `content of ${id}`);
+    };
+    const supersede = (target: Database.Database, id: string, by: string | null): void => {
+      target
+        .prepare("UPDATE documents SET status = 'superseded', superseded_by = ? WHERE id = ?")
+        .run(by, id);
+    };
+    const lifecycleOf = (target: Database.Database, id: string): unknown =>
+      target
+        .prepare("SELECT status, superseded_by, verified_at FROM documents WHERE id = ?")
+        .get(id);
+
+    it("round-trips status, replacement and verified time", () => {
+      insertDoc(db, "doc-2");
+      insertDoc(db, "doc-3");
+      supersede(db, "doc-1", "doc-3");
+      db.prepare(
+        "UPDATE documents SET status = 'wrong', verified_at = '2030-01-02 03:04:05' WHERE id = 'doc-2'",
+      ).run();
+      const backupPath = join(tempDir, "lifecycle.json");
+      exportKnowledgeBase(db, backupPath);
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(lifecycleOf(newDb, "doc-1")).toEqual({
+        status: "superseded",
+        superseded_by: "doc-3",
+        verified_at: null,
+      });
+      expect(lifecycleOf(newDb, "doc-2")).toEqual({
+        status: "wrong",
+        superseded_by: null,
+        verified_at: "2030-01-02 03:04:05",
+      });
+      expect(lifecycleOf(newDb, "doc-3")).toEqual({
+        status: "current",
+        superseded_by: null,
+        verified_at: null,
+      });
+      newDb.close();
+    });
+
+    it("restores a pointer at a document that comes later in the backup, and a cycle-free chain", () => {
+      insertDoc(db, "doc-0");
+      insertDoc(db, "doc-2");
+      supersede(db, "doc-0", "doc-1");
+      supersede(db, "doc-1", "doc-2");
+      const backupPath = join(tempDir, "chain.json");
+      const data = exportKnowledgeBase(db, backupPath);
+      data.documents.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      writeFileSync(backupPath, JSON.stringify(data), "utf-8");
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(lifecycleOf(newDb, "doc-0")).toMatchObject({ superseded_by: "doc-1" });
+      expect(lifecycleOf(newDb, "doc-1")).toMatchObject({ superseded_by: "doc-2" });
+      newDb.close();
+    });
+
+    it("defaults the lifecycle of a backup written before the columns existed", () => {
+      const backupPath = join(tempDir, "old.json");
+      const data = exportKnowledgeBase(db, backupPath);
+      for (const doc of data.documents) {
+        delete doc.status;
+        delete doc.superseded_by;
+        delete doc.verified_at;
+      }
+      writeFileSync(backupPath, JSON.stringify(data), "utf-8");
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(lifecycleOf(newDb, "doc-1")).toEqual({
+        status: "current",
+        superseded_by: null,
+        verified_at: null,
+      });
+      newDb.close();
+    });
+
+    it("drops a pointer whose replacement is not in the backup or the database", () => {
+      insertDoc(db, "doc-2");
+      supersede(db, "doc-1", "doc-2");
+      const backupPath = join(tempDir, "dangling.json");
+      const data = exportKnowledgeBase(db, backupPath);
+      data.documents = data.documents.filter((doc) => doc.id !== "doc-2");
+      writeFileSync(backupPath, JSON.stringify(data), "utf-8");
+
+      const newDb = createTestDb();
+      importFromBackup(newDb, backupPath);
+      expect(lifecycleOf(newDb, "doc-1")).toEqual({
+        status: "superseded",
+        superseded_by: null,
+        verified_at: null,
+      });
+      newDb.close();
+    });
+
+    it("keeps a pointer from a document outside the backup at a restored document", () => {
+      const backupPath = join(tempDir, "partial.json");
+      exportKnowledgeBase(db, backupPath);
+      insertDoc(db, "outside");
+      insertDoc(db, "other");
+      insertDoc(db, "unrelated");
+      supersede(db, "outside", "doc-1");
+      supersede(db, "unrelated", "other");
+
+      importFromBackup(db, backupPath);
+      expect(lifecycleOf(db, "outside")).toMatchObject({
+        status: "superseded",
+        superseded_by: "doc-1",
+      });
+      expect(lifecycleOf(db, "unrelated")).toMatchObject({ superseded_by: "other" });
+    });
+
+    it("the backup wins over the database for a restored document's own pointer", () => {
+      insertDoc(db, "doc-2");
+      insertDoc(db, "doc-3");
+      supersede(db, "doc-1", "doc-2");
+      const backupPath = join(tempDir, "own.json");
+      exportKnowledgeBase(db, backupPath);
+      supersede(db, "doc-1", "doc-3");
+
+      importFromBackup(db, backupPath);
+      expect(lifecycleOf(db, "doc-1")).toMatchObject({ superseded_by: "doc-2" });
+
+      supersede(db, "doc-1", null);
+      exportKnowledgeBase(db, backupPath);
+      supersede(db, "doc-1", "doc-3");
+      importFromBackup(db, backupPath);
+      expect(lifecycleOf(db, "doc-1")).toMatchObject({
+        status: "superseded",
+        superseded_by: null,
+      });
+    });
+  });
+
   describe("importFromBackup — validation errors", () => {
     it("should throw when backup is not an object", () => {
       const path = join(tempDir, "bad.json");

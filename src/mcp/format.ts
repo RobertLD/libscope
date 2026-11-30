@@ -5,14 +5,18 @@
 import type { IngestResult } from "../core/ingest.js";
 import type { DocumentLinks } from "../core/links.js";
 import type { DocumentView } from "../core/document-view.js";
+import { documentStatusLabel } from "../core/documents.js";
+import { formatGrepBlocks, grepCounts, type GrepResult } from "../core/grep.js";
 import type { DocumentSummary, ListResult } from "../core/operations/index.js";
+import type { SearchPage } from "../core/operations/search.js";
 import type { Overview } from "../core/overview.js";
 import type { InstallResult, InstalledPack } from "../core/packs.js";
 import type { RegistryPack } from "../registry/types.js";
 import type { AnswerResult, RagSource } from "../core/rag.js";
 import type { ReindexResult } from "../core/reindex.js";
 import type { Rating } from "../core/ratings.js";
-import type { SearchResult } from "../core/search.js";
+import { confidenceNote, type Confidence, type Relevance } from "../core/relevance.js";
+import type { Citation, SearchResult } from "../core/search.js";
 import type { Task } from "../core/tasks.js";
 import type { ConnectorSyncSummary } from "../connectors/registry.js";
 import { describeEmbeddingIdentity } from "../db/index-meta.js";
@@ -28,8 +32,11 @@ function libraryLabel(library: string | null, version: string | null): string {
   return version ? `${library} v${version}` : library;
 }
 
-/** "Showing 11-20 of 42" style header for a page of a list result. */
-function pageHeader(what: string, page: ListResult<unknown>): string {
+/**
+ * "Results 11-20 of 42" style header for a page of a list result. With a confidence, it is
+ * appended; a low or none confidence leaves out the total, which counts candidates, not matches.
+ */
+function pageHeader(what: string, page: ListResult<unknown>, confidence?: Confidence): string {
   if (page.items.length === 0) {
     return page.offset > 0 ? `No more ${what} (total ${page.total}).` : `No ${what} found.`;
   }
@@ -37,7 +44,10 @@ function pageHeader(what: string, page: ListResult<unknown>): string {
   const last = page.offset + page.items.length;
   const more = last < page.total ? ` — next page: offset ${last}` : "";
   const title = what.charAt(0).toUpperCase() + what.slice(1);
-  return `${title} ${first}-${last} of ${page.total}${more}`;
+  const weak = confidence === "low" || confidence === "none";
+  const count = weak ? "" : ` of ${page.total}`;
+  const confidenceText = confidence === undefined ? "" : ` · confidence: ${confidence}`;
+  return `${title} ${first}-${last}${count}${confidenceText}${more}`;
 }
 
 function formatContext(label: string, chunks: SearchResult["contextBefore"]): string {
@@ -45,38 +55,62 @@ function formatContext(label: string, chunks: SearchResult["contextBefore"]): st
   return `[context ${label}]\n${chunks.map((c) => c.content).join("\n\n")}\n`;
 }
 
+/** A citation as `label — source`, or the label alone when the document has no source. */
+function citeText(citation: Citation): string {
+  return citation.source === null ? citation.label : `${citation.label} — ${citation.source}`;
+}
+
+/** "relevance high (terms 75%, rerank 0.93)"; the parts in brackets only when known. */
+function relevanceText(relevance: Relevance): string {
+  const parts: string[] = [];
+  if (relevance.termCoverage !== null) {
+    parts.push(`terms ${Math.round(relevance.termCoverage * 100)}%`);
+  }
+  if (relevance.rerankScore !== null) parts.push(`rerank ${relevance.rerankScore.toFixed(2)}`);
+  const detail = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return `relevance ${relevance.level}${detail}`;
+}
+
 function formatSearchResult(r: SearchResult, n: number): string {
   const header = joinParts([
     `[${n}] ${r.title}`,
-    `score ${r.score.toFixed(2)}`,
+    r.relevance ? relevanceText(r.relevance) : `score ${r.score.toFixed(2)}`,
     r.avgRating ? `rating ${r.avgRating.toFixed(1)}/5` : null,
   ]);
   const meta = joinParts([
     `documentId: ${r.documentId}`,
     `chunkId: ${r.chunkId}`,
     libraryLabel(r.library, r.version),
-    r.url,
+    statusLabel(r),
+    r.verifiedAt ? `verified ${r.verifiedAt.slice(0, 10)}` : null,
   ]);
   return (
-    `${header}\n${meta}\n` +
+    `${header}\n${meta}\ncite: ${citeText(r.citation)}\n` +
     formatContext("before", r.contextBefore) +
     `${r.content}\n` +
     formatContext("after", r.contextAfter)
   );
 }
 
+const EXCERPT_HINT =
+  'excerpts shown: pass detail "full" for whole chunks, or use get-document / grep-document';
+
 /** Output of `search`. */
-export function formatSearchResults(page: ListResult<SearchResult>): string {
-  const header = pageHeader("results", page);
+export function formatSearchResults(page: SearchPage): string {
+  const header = pageHeader("results", page, page.confidence);
   if (page.items.length === 0) return header;
+  const notes = [
+    page.confidence === undefined ? undefined : confidenceNote(page.confidence),
+    page.items.some((r) => r.content.length < r.contentLength) ? EXCERPT_HINT : undefined,
+  ].filter((n) => n !== undefined);
   const body = page.items.map((r, i) => formatSearchResult(r, page.offset + i + 1));
-  return `${header}\n\n${body.join("\n---\n")}`;
+  return `${[header, ...notes].join("\n")}\n\n${body.join("\n---\n")}`;
 }
 
 function formatSources(sources: RagSource[]): string {
   if (sources.length === 0) return "";
   const lines = sources.map(
-    (s) => `- ${s.title} (documentId: ${s.documentId}, score ${s.score.toFixed(2)})`,
+    (s) => `- ${s.citation.label} (documentId: ${s.documentId}, score ${s.score.toFixed(2)})`,
   );
   return `\n\nSources:\n${lines.join("\n")}`;
 }
@@ -130,13 +164,28 @@ function formatDocumentHeader(view: DocumentView): string[] {
   }
   const links = formatLinks(view.links);
   if (links.length > 0) lines.push("links:", ...links);
+  const status = statusLabel(d);
+  if (status) lines.push(status);
+  if (d.verifiedAt) lines.push(`verified: ${d.verifiedAt}`);
   lines.push(`updated: ${d.updatedAt}`);
   return lines;
+}
+
+/** "status: superseded by <id>" / "status: superseded" / "status: wrong"; null when current. */
+function statusLabel(d: Pick<DocumentSummary, "status" | "supersededBy">): string | null {
+  if (d.status === "current") return null;
+  return `status: ${documentStatusLabel(d)}`;
 }
 
 /** Output of `get-document`: metadata, then the requested slice of the content. */
 export function formatDocumentView(view: DocumentView): string {
   return `${formatDocumentHeader(view).join("\n")}${pageRange(view)}\n\n${view.content}`;
+}
+
+/** Output of `grep-document`: a header, then `grep -n` style lines. */
+export function formatGrep(result: GrepResult): string {
+  const header = joinParts([result.title, `documentId: ${result.documentId}`, grepCounts(result)]);
+  return `${header}\n${result.blocks.length === 0 ? "No matching lines." : formatGrepBlocks(result)}`;
 }
 
 /** "[characters 0-500 of 1200; next page: offset 500]" for a paged view, else "". */
@@ -153,13 +202,18 @@ export function formatDocumentUpdated(view: DocumentView): string {
   return `Updated.\n${formatDocumentHeader(view).join("\n")}`;
 }
 
+/** Output of `mark-document`: the document's metadata with its new status (no content). */
+export function formatDocumentMarked(view: DocumentView): string {
+  return `Marked.\n${formatDocumentHeader(view).join("\n")}`;
+}
+
 /** Output of `list-documents`. */
 export function formatDocumentList(page: ListResult<DocumentSummary>): string {
   const header = pageHeader("documents", page);
   const lines = page.items.map(
     (d) =>
       `- ${d.title} (documentId: ${d.documentId}) ` +
-      joinParts([d.sourceType, libraryLabel(d.library, d.version), d.url]),
+      joinParts([d.sourceType, libraryLabel(d.library, d.version), d.url, statusLabel(d)]),
   );
   return [header, ...lines].join("\n");
 }

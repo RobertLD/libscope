@@ -54,8 +54,10 @@ This list is generated from the routes (`npm run docs:gen`). The parameters of e
 | -------- | ---------------------------------------- | ------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `POST`   | `/api/v1/documents`                      | `add`               | `202` (task) | Add content to the knowledge base: inline content, a URL (optionally crawled), a GitHub/GitLab repository, or (CLI/SDK only) a local file or directory |
 | `GET`    | `/api/v1/documents/:documentId`          | `get-document`      | `200`        | Get a document with its tags, links and rating summary; long content can be paged                                                                      |
+| `GET`    | `/api/v1/documents/:documentId/grep`     | `grep-document`     | `200`        | Find the lines of one document that match a literal text or regular expression, with line numbers and context                                          |
 | `GET`    | `/api/v1/documents`                      | `list-documents`    | `200`        | List documents (newest first) with optional filters                                                                                                    |
 | `PATCH`  | `/api/v1/documents/:documentId`          | `update-document`   | `200`        | Update a document's title, content, metadata or tags (content changes are re-indexed)                                                                  |
+| `POST`   | `/api/v1/documents/:documentId/mark`     | `mark-document`     | `200`        | Mark a document verified, superseded (optionally by another document) or wrong                                                                         |
 | `DELETE` | `/api/v1/documents/:documentId`          | `delete-document`   | `200`        | Delete a document with its chunks, vectors, tags, links and ratings                                                                                    |
 | `POST`   | `/api/v1/documents/:documentId/ratings`  | `rate-document`     | `200`        | Rate a document (1-5), optionally with feedback or a suggested correction                                                                              |
 | `GET`    | `/api/v1/documents/:documentId/versions` | `document-history`  | `200`        | List saved versions of a document, newest first                                                                                                        |
@@ -63,10 +65,11 @@ This list is generated from the routes (`npm run docs:gen`). The parameters of e
 
 ### Search and Q&A
 
-| Method | Path             | Operation | Status | Description                                                                                               |
-| ------ | ---------------- | --------- | ------ | --------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/v1/search` | `search`  | `200`  | Search the knowledge base by meaning and keywords, or find content related to a document or chunk         |
-| `POST` | `/api/v1/ask`    | `ask`     | `200`  | Answer a question from the knowledge base with an LLM, or (passthrough) return the context to answer from |
+| Method | Path                      | Operation         | Status       | Description                                                                                               |
+| ------ | ------------------------- | ----------------- | ------------ | --------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/v1/search`          | `search`          | `200`        | Search the knowledge base by meaning and keywords, or find content related to a document or chunk         |
+| `POST` | `/api/v1/ask`             | `ask`             | `200`        | Answer a question from the knowledge base with an LLM, or (passthrough) return the context to answer from |
+| `POST` | `/api/v1/search/evaluate` | `evaluate-search` | `202` (task) | Run queries with known expected documents against the index and report recall@k and MRR                   |
 
 ### Links and graph
 

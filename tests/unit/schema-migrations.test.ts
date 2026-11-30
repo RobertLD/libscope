@@ -6,9 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PRE_2_0_1_MODEL, runMigrations } from "../../src/db/schema.js";
 import { readEmbeddingIdentity } from "../../src/db/index-meta.js";
-import { searchDocuments } from "../../src/core/search.js";
 import { initLogger } from "../../src/logger.js";
-import { MockEmbeddingProvider } from "../fixtures/mock-provider.js";
 
 function newDb(): Database.Database {
   const db = new DatabaseConstructor(":memory:");
@@ -60,12 +58,18 @@ function misalignedFtsRows(db: Database.Database): number {
   ).n;
 }
 
-async function keywordHits(db: Database.Database, query: string): Promise<string[]> {
-  const { results } = await searchDocuments(db, new MockEmbeddingProvider(), {
-    query,
-    limit: 50,
-  });
-  return results.map((r) => `${r.chunkId}:${r.score.toFixed(6)}`);
+/** Keyword hits with their BM25 rank, read from the FTS index so that it works at any schema version. */
+function keywordHits(db: Database.Database, query: string): string[] {
+  const match = query
+    .split(" ")
+    .map((word) => `"${word}"`)
+    .join(" AND ");
+  const rows = db
+    .prepare(
+      "SELECT chunk_id, rank FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rank, chunk_id",
+    )
+    .all(match) as Array<{ chunk_id: string; rank: number }>;
+  return rows.map((r) => `${r.chunk_id}:${r.rank.toFixed(6)}`);
 }
 
 describe("schema migrations", () => {
@@ -99,25 +103,25 @@ describe("schema migrations", () => {
   });
 
   describe("migration 18: chunks_fts keyed by chunk rowid", () => {
-    it("keeps keyword search results unchanged", async () => {
+    it("keeps keyword search results unchanged", () => {
       const db = newDb();
       runMigrations(db, 17);
       seedChunks(db, 4, 5);
-      const before = await keywordHits(db, "bravo doc2");
+      const before = keywordHits(db, "bravo doc2");
       expect(before.length).toBeGreaterThan(0);
 
       runMigrations(db);
 
-      expect(await keywordHits(db, "bravo doc2")).toEqual(before);
+      expect(keywordHits(db, "bravo doc2")).toEqual(before);
       expect(count(db, "chunks_fts")).toBe(count(db, "chunks"));
       expect(misalignedFtsRows(db)).toBe(0);
     });
 
-    it("removes duplicate FTS rows left by earlier backfills", async () => {
+    it("removes duplicate FTS rows left by earlier backfills", () => {
       const db = newDb();
       runMigrations(db, 17);
       seedChunks(db, 3, 4);
-      const clean = await keywordHits(db, "alpha");
+      const clean = keywordHits(db, "alpha");
       // Simulate the old backfill bug: every chunk indexed twice.
       db.exec(
         "INSERT INTO chunks_fts(content, chunk_id, document_id) SELECT content, id, document_id FROM chunks",
@@ -127,7 +131,7 @@ describe("schema migrations", () => {
       runMigrations(db);
 
       expect(count(db, "chunks_fts")).toBe(12);
-      expect(await keywordHits(db, "alpha")).toEqual(clean);
+      expect(keywordHits(db, "alpha")).toEqual(clean);
     });
 
     it("keeps chunks_fts in sync on insert, update and delete", () => {
@@ -263,6 +267,142 @@ describe("schema migrations", () => {
 
       expect(readEmbeddingIdentity(withModel).model).toBe("nomic-embed-text");
       expect(count(withoutVectors, "index_meta")).toBe(0);
+    });
+  });
+
+  describe("migration 21: document lifecycle columns", () => {
+    function upgraded(): Database.Database {
+      const db = newDb();
+      runMigrations(db, 20);
+      seedChunks(db, 3, 1);
+      runMigrations(db);
+      return db;
+    }
+
+    const setStatus = "UPDATE documents SET status = ?, superseded_by = ? WHERE id = ?";
+
+    it("gives existing documents status current, no replacement and no verified time", () => {
+      const db = upgraded();
+      const rows = db
+        .prepare("SELECT id, status, superseded_by, verified_at FROM documents ORDER BY id")
+        .all();
+      expect(rows).toEqual(
+        ["doc-0", "doc-1", "doc-2"].map((id) => ({
+          id,
+          status: "current",
+          superseded_by: null,
+          verified_at: null,
+        })),
+      );
+      expect(count(db, "chunks")).toBe(3);
+      const version = db.prepare("SELECT MAX(version) AS v FROM schema_version").get();
+      expect(version).toEqual({ v: 22 });
+    });
+
+    it("gives new documents the same defaults", () => {
+      const db = upgraded();
+      db.prepare(
+        "INSERT INTO documents (id, source_type, title, content) VALUES ('new', 'manual', 't', 'c')",
+      ).run();
+      const row = db
+        .prepare("SELECT status, superseded_by, verified_at FROM documents WHERE id = 'new'")
+        .get();
+      expect(row).toEqual({ status: "current", superseded_by: null, verified_at: null });
+    });
+
+    it("accepts each status, and a replacement only on a superseded document", () => {
+      const db = upgraded();
+      db.prepare(setStatus).run("wrong", null, "doc-0");
+      db.prepare(setStatus).run("superseded", null, "doc-0");
+      db.prepare(setStatus).run("superseded", "doc-1", "doc-0");
+      db.prepare(setStatus).run("current", null, "doc-0");
+
+      expect(() => db.prepare(setStatus).run("obsolete", null, "doc-0")).toThrow(/CHECK/);
+      expect(() => db.prepare(setStatus).run("current", "doc-1", "doc-0")).toThrow(/CHECK/);
+      expect(() => db.prepare(setStatus).run("wrong", "doc-1", "doc-0")).toThrow(/CHECK/);
+      expect(() => db.prepare(setStatus).run("superseded", "doc-0", "doc-0")).toThrow(/CHECK/);
+      expect(() => db.prepare("UPDATE documents SET status = NULL").run()).toThrow(/NOT NULL/);
+    });
+
+    it("rejects a replacement that does not exist", () => {
+      const db = upgraded();
+      expect(() => db.prepare(setStatus).run("superseded", "missing", "doc-0")).toThrow(
+        /FOREIGN KEY/,
+      );
+    });
+
+    it("nulls the pointer and keeps the status when the replacement is deleted", () => {
+      const db = upgraded();
+      db.prepare(setStatus).run("superseded", "doc-1", "doc-0");
+      db.prepare(setStatus).run("superseded", "doc-1", "doc-2");
+      db.prepare("DELETE FROM documents WHERE id = 'doc-1'").run();
+      const rows = db.prepare("SELECT id, status, superseded_by FROM documents ORDER BY id").all();
+      expect(rows).toEqual([
+        { id: "doc-0", status: "superseded", superseded_by: null },
+        { id: "doc-2", status: "superseded", superseded_by: null },
+      ]);
+    });
+
+    it("creates the partial indexes on status and superseded_by", () => {
+      const db = upgraded();
+      const indexes = db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_documents_status', 'idx_documents_superseded_by') AND sql LIKE '% WHERE %' ORDER BY name",
+        )
+        .all();
+      expect(indexes).toEqual([
+        { name: "idx_documents_status" },
+        { name: "idx_documents_superseded_by" },
+      ]);
+    });
+  });
+
+  describe("migration 22: chunk heading path and pages", () => {
+    function upgraded(): Database.Database {
+      const db = newDb();
+      runMigrations(db, 21);
+      seedChunks(db, 2, 2);
+      runMigrations(db);
+      return db;
+    }
+
+    const setPages = "UPDATE chunks SET page_start = ?, page_end = ? WHERE id = 'chunk-0-0'";
+
+    it("keeps existing chunks and gives them no heading path or pages", () => {
+      const db = upgraded();
+      const rows = db
+        .prepare("SELECT id, content, heading_path, page_start, page_end FROM chunks ORDER BY id")
+        .all();
+      expect(rows).toEqual(
+        ["chunk-0-0", "chunk-0-1", "chunk-1-0", "chunk-1-1"].map((id) => ({
+          id,
+          content: `alpha bravo doc${id[6]} part${id[8]}`,
+          heading_path: null,
+          page_start: null,
+          page_end: null,
+        })),
+      );
+      expect(keywordHits(db, "bravo doc1")).toHaveLength(2);
+      const version = db.prepare("SELECT MAX(version) AS v FROM schema_version").get();
+      expect(version).toEqual({ v: 22 });
+    });
+
+    it("stores a heading path and a page range", () => {
+      const db = upgraded();
+      db.prepare("UPDATE chunks SET heading_path = ? WHERE id = 'chunk-0-0'").run('["A","B"]');
+      db.prepare(setPages).run(1, 1);
+      db.prepare(setPages).run(3, 7);
+      const row = db
+        .prepare("SELECT heading_path, page_start, page_end FROM chunks WHERE id = 'chunk-0-0'")
+        .get();
+      expect(row).toEqual({ heading_path: '["A","B"]', page_start: 3, page_end: 7 });
+    });
+
+    it("rejects a page below 1, an end before the start and an end without a start", () => {
+      const db = upgraded();
+      expect(() => db.prepare(setPages).run(0, 1)).toThrow(/CHECK/);
+      expect(() => db.prepare(setPages).run(3, 2)).toThrow(/CHECK/);
+      expect(() => db.prepare(setPages).run(null, 2)).toThrow(/CHECK/);
     });
   });
 });

@@ -13,6 +13,7 @@ import { ConfigError, DatabaseError } from "../../src/errors.js";
 import { initLogger } from "../../src/logger.js";
 import type { EmbeddingProvider } from "../../src/providers/embedding.js";
 import { LocalEmbeddingProvider } from "../../src/providers/local.js";
+import { hasSqliteVec } from "../fixtures/test-db.js";
 
 /** Provider stub that returns constant vectors of a fixed size. */
 class FixedProvider implements EmbeddingProvider {
@@ -35,18 +36,6 @@ class FixedProvider implements EmbeddingProvider {
 
   async embedBatch(texts: string[]): Promise<number[][]> {
     return Promise.all(texts.map((t) => this.embed(t)));
-  }
-}
-
-function hasSqliteVec(): boolean {
-  const db = createDatabase(":memory:");
-  try {
-    db.prepare("SELECT vec_version()").get();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    db.close();
   }
 }
 

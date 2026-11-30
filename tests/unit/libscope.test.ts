@@ -136,6 +136,77 @@ describe("LibScope", () => {
     await expect(scope.docs.get({ documentId: id })).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it("docs.grep finds matching lines with the operation defaults", async () => {
+    const id = await addDoc(scope, "Codes", "intro\nE100 disk full\noutro\nE200 Disk offline");
+    const literal = await scope.docs.grep({ documentId: id, pattern: "disk" });
+    expect(literal).toMatchObject({
+      documentId: id,
+      title: "Codes",
+      lineCount: 4,
+      totalMatches: 1,
+    });
+    expect(literal.blocks[0]!.lines.map((l) => [l.line, l.match])).toEqual([
+      [1, false],
+      [2, true],
+      [3, false],
+      [4, false],
+    ]);
+    const regex = await scope.docs.grep({
+      documentId: id,
+      pattern: String.raw`^e\d+`,
+      regex: true,
+      ignoreCase: true,
+      context: 0,
+    });
+    expect(regex.blocks.map((b) => b.lines.map((l) => l.line))).toEqual([[2], [4]]);
+    await expect(scope.docs.grep({ documentId: id, pattern: "" })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    await expect(scope.docs.grep({ documentId: "nope", pattern: "a" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it("search returns whole chunks unless detail is snippet", async () => {
+    const body = `${"Opening words about nothing in particular. ".repeat(12)}The valve torque is nine. ${"Closing words about other matters entirely. ".repeat(12)}`;
+    await addDoc(scope, "Valves", body);
+    const full = (await scope.search("valve torque")).items[0]!;
+    expect(full.content).toHaveLength(full.contentLength);
+    const snippet = (await scope.search({ query: "valve torque", detail: "snippet" })).items[0]!;
+    expect(snippet.contentLength).toBe(full.contentLength);
+    expect(snippet.content.length).toBeLessThan(full.contentLength);
+    expect(snippet.content).toContain("valve torque");
+  });
+
+  it("evaluate reports recall and MRR, with progress and a signal", async () => {
+    const id = await addDoc(scope, "Reset guide", "Hold the reset button for ten seconds");
+    await addDoc(scope, "Battery guide", "The battery lasts two days");
+    const onProgress = vi.fn();
+    const report = await scope.evaluate(
+      {
+        queries: [
+          { query: "reset button", expected: [id] },
+          { query: "battery", expected: ["battery GUIDE", "Missing guide"] },
+        ],
+      },
+      { onProgress },
+    );
+    expect(report).toMatchObject({ k: 5, queryCount: 2, recall: 0.75, mrr: 1 });
+    expect(report.embedding.provider).toBe("mock");
+    expect(report.queries[1]!.unresolved).toEqual(["Missing guide"]);
+    expect(onProgress).toHaveBeenLastCalledWith({ done: 2, total: 2 });
+
+    await expect(scope.evaluate({ queries: [] })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      scope.evaluate(
+        { queries: [{ query: "reset", expected: [id] }] },
+        { signal: AbortSignal.abort() },
+      ),
+    ).rejects.toThrow();
+    const overview = await scope.overview();
+    expect(overview.stats.totalSearches).toBe(0);
+  });
+
   it("topics, tags and links", async () => {
     const topic = await scope.topics.create({ name: "testing" });
     expect((await scope.topics.list()).items.map((t) => t.id)).toContain(topic.id);

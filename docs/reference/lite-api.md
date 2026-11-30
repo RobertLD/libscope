@@ -58,7 +58,7 @@ Returns `LibScope.create({ ...options, useConfigFile: false })`: config files, `
 | `overview()`                   | `{ stats, topics, packs, index, health }`                                                                  |
 | `close()`                      | Closes the database (unless it was passed as `db`)                                                         |
 
-`SearchResult` has `documentId`, `chunkId`, `title`, `content`, `score`, `sourceType`, `library`, `version`, `topicId`, `url`, `avgRating` and `scoreExplanation`.
+`SearchResult` has `documentId`, `chunkId`, `title`, `content`, `score`, `sourceType`, `library`, `version`, `topicId`, `url`, `avgRating`, `scoreExplanation` and `citation` (see [Citations](/guide/how-search-works#citations)).
 
 `docs`, `topics`, `tags`, `links`, `searches`, `packs`, `registries`, `connectors`, `tasks`, `admin`, `analytics` and `webhooks` have the same methods as on `LibScope.create()`.
 

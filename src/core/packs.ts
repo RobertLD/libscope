@@ -17,7 +17,8 @@ import { getLogger } from "../logger.js";
 import {
   buildEmbeddingText,
   createChunkWriter,
-  splitIntoChunks,
+  splitIntoChunkInputs,
+  type ChunkInput,
   type ChunkWriter,
 } from "./indexing.js";
 import { deleteChunkEmbeddings } from "./documents.js";
@@ -245,7 +246,7 @@ type DocChunkInfo = {
   doc: PackDocument;
   docId: string;
   contentHash: string;
-  chunks: string[];
+  chunks: ChunkInput[];
   chunkOffset: number;
 };
 type ResolvedBatch = {
@@ -260,7 +261,7 @@ function resolveBatch(batchDocs: PackDocument[]): ResolvedBatch {
   const embeddingTexts: string[] = [];
   for (const doc of batchDocs) {
     const contentHash = createHash("sha256").update(doc.content).digest("hex");
-    const chunks = splitIntoChunks(doc.content);
+    const chunks = splitIntoChunkInputs(doc.content);
     docInfos.push({
       doc,
       docId: randomUUID(),
@@ -269,7 +270,7 @@ function resolveBatch(batchDocs: PackDocument[]): ResolvedBatch {
       chunkOffset: embeddingTexts.length,
     });
     // Pack documents are stored with a title only (no library/version).
-    embeddingTexts.push(...chunks.map((c) => buildEmbeddingText(c, { title: doc.title })));
+    embeddingTexts.push(...chunks.map((c) => buildEmbeddingText(c.content, { title: doc.title })));
   }
   return { docInfos, embeddingTexts };
 }

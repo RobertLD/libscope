@@ -20,6 +20,7 @@ import {
   bulkDeleteOperation,
   bulkMoveOperation,
   bulkRetagOperation,
+  checkSourcesOperation,
   dedupeOperation,
   overviewOperation,
   pruneExpiredOperation,
@@ -37,7 +38,9 @@ import {
   deleteDocumentOperation,
   documentHistoryOperation,
   getDocumentOperation,
+  grepDocumentOperation,
   listDocumentsOperation,
+  markDocumentOperation,
   rateDocumentOperation,
   rollbackDocumentOperation,
   updateDocumentOperation,
@@ -65,7 +68,12 @@ import {
   syncRegistriesOperation,
   unpublishPackOperation,
 } from "./core/operations/registries.js";
-import { askOperation, searchOperation, toRagOptions } from "./core/operations/search.js";
+import {
+  askOperation,
+  evaluateSearchOperation,
+  searchOperation,
+  toRagOptions,
+} from "./core/operations/search.js";
 import {
   deleteSavedSearchOperation,
   listSavedSearchesOperation,
@@ -154,8 +162,10 @@ const loadConnectorOperations = (): Promise<ConnectorOperations> =>
 const NAMESPACES = {
   docs: {
     get: getDocumentOperation,
+    grep: grepDocumentOperation,
     list: listDocumentsOperation,
     update: updateDocumentOperation,
+    mark: markDocumentOperation,
     delete: deleteDocumentOperation,
     rate: rateDocumentOperation,
     history: documentHistoryOperation,
@@ -222,6 +232,7 @@ const NAMESPACES = {
     dedupe: dedupeOperation,
     backup: backupOperation,
     restore: restoreOperation,
+    checkSources: checkSourcesOperation,
     pruneExpired: pruneExpiredOperation,
     bulkDelete: bulkDeleteOperation,
     bulkRetag: bulkRetagOperation,
@@ -241,8 +252,14 @@ const NAMESPACES = {
   },
 } as const;
 
-/** Operations called by the top-level methods (add, search, ask, askStream, overview). */
-const TOP_LEVEL = [addOperation, searchOperation, askOperation, overviewOperation] as const;
+/** Operations called by the top-level methods (add, search, ask, askStream, evaluate, overview). */
+const TOP_LEVEL = [
+  addOperation,
+  searchOperation,
+  askOperation,
+  evaluateSearchOperation,
+  overviewOperation,
+] as const;
 
 type AnyOperation = Operation<z.ZodObject, unknown>;
 type OperationSource = AnyOperation | LazyOperation<AnyOperation>;
@@ -282,6 +299,8 @@ export type SearchInput = OperationInput<typeof searchOperation>;
 export type SearchOutput = OperationOutput<typeof searchOperation>;
 export type AskInput = OperationInput<typeof askOperation>;
 export type AskOutput = OperationOutput<typeof askOperation>;
+export type EvaluateInput = OperationInput<typeof evaluateSearchOperation>;
+export type EvaluateOutput = OperationOutput<typeof evaluateSearchOperation>;
 
 /** Operation names reachable from the SDK (used by tests to keep the SDK complete). */
 export function sdkOperationNames(): string[] {
@@ -365,6 +384,11 @@ export class LibScope {
     const parsed = parseOperationInput(askOperation, raw);
     const llm = this.llm ?? createLlmProvider(this.boot.config, { surface: "sdk" });
     yield* askQuestionStream(this.boot.db, this.boot.provider, llm, toRagOptions(this.ctx, parsed));
+  }
+
+  /** Run queries with known expected documents and report recall@k and MRR. */
+  evaluate(input: EvaluateInput, run?: RunOptions): Promise<EvaluateOutput> {
+    return runOperation(evaluateSearchOperation, this.context(run), input);
   }
 
   /** Counts, topics, installed packs, index identity and health. */

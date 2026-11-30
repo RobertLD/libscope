@@ -5,8 +5,9 @@
  */
 import { bootstrap, type Bootstrapped, type ConfigOverrides } from "../core/bootstrap.js";
 import { createOperationContext, type OperationContext } from "../core/operations/index.js";
-import { LocalEmbeddingProvider, type ModelDownloadEvent } from "../providers/local.js";
-import type { EmbeddingProvider } from "../providers/embedding.js";
+import { LocalEmbeddingProvider } from "../providers/local.js";
+import type { ModelDownloadEvent } from "../providers/model-files.js";
+import { LocalReranker } from "../providers/reranker.js";
 import type { LogLevel } from "../logger.js";
 
 export interface GlobalOptions {
@@ -43,13 +44,15 @@ interface OpenContext {
 let open: OpenContext | undefined;
 let controller = new AbortController();
 
-/** Print one stderr line while the local model downloads (first run only). */
-function reportModelDownload(provider: EmbeddingProvider): void {
-  if (!(provider instanceof LocalEmbeddingProvider)) return;
-  const text = `Downloading embedding model ${provider.model} (first run only)...`;
+/** Print one stderr line while a local model downloads (first run only). */
+function reportModelDownload(
+  what: "embedding" | "reranker",
+  model: LocalEmbeddingProvider | LocalReranker,
+): void {
+  const text = `Downloading ${what} model ${model.model} (first run only)...`;
   const tty = process.stderr.isTTY;
   let started = false;
-  provider.onDownloadProgress = (event: ModelDownloadEvent): void => {
+  model.onDownloadProgress = (event: ModelDownloadEvent): void => {
     if (!started) {
       started = true;
       process.stderr.write(tty ? text : `${text}\n`);
@@ -74,7 +77,9 @@ export function getContext(options: ContextOptions = {}): OperationContext {
     vectorTable: options.vectorTable ?? (embeddings ? "required" : "skip"),
     warn: (message) => process.stderr.write(`⚠ ${message}\n`),
   });
-  reportModelDownload(boot.provider);
+  if (boot.provider instanceof LocalEmbeddingProvider) {
+    reportModelDownload("embedding", boot.provider);
+  }
   const ctx = createOperationContext({
     db: boot.db,
     provider: boot.provider,
@@ -82,6 +87,7 @@ export function getContext(options: ContextOptions = {}): OperationContext {
     surface: "cli",
     signal: controller.signal,
   });
+  if (ctx.reranker instanceof LocalReranker) reportModelDownload("reranker", ctx.reranker);
   open = { boot, ctx };
   return ctx;
 }

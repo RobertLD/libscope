@@ -136,6 +136,36 @@ function tryPrepareWebhookInsert(
   }
 }
 
+interface SupersededPointer {
+  id: string;
+  target: string;
+}
+
+/**
+ * The superseded_by pointers of documents that are not in the backup. Restoring a document
+ * replaces its row, which nulls every pointer at it, so these are applied again afterwards.
+ */
+function supersededPointersOutside(
+  db: Database.Database,
+  backupDocuments: Record<string, unknown>[],
+): SupersededPointer[] {
+  const restored = new Set(backupDocuments.map((doc) => doc.id));
+  const rows = db
+    .prepare("SELECT id, superseded_by AS target FROM documents WHERE superseded_by IS NOT NULL")
+    .all() as SupersededPointer[];
+  return rows.filter((row) => !restored.has(row.id));
+}
+
+/** A backup document with the columns that backups from older versions lack. */
+function withDocumentDefaults(doc: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...doc,
+    content_hash: doc.content_hash ?? null,
+    status: doc.status ?? "current",
+    verified_at: doc.verified_at ?? null,
+  };
+}
+
 /** Import knowledge base data from a JSON backup file. */
 export function importFromBackup(db: Database.Database, backupPath: string): ExportData {
   const log = getLogger();
@@ -149,12 +179,17 @@ export function importFromBackup(db: Database.Database, backupPath: string): Exp
        VALUES (@id, @name, @description, @parent_id, @created_at, @updated_at)`,
     );
     const insertDocument = db.prepare(
-      `INSERT OR REPLACE INTO documents (id, source_type, library, version, topic_id, title, content, url, submitted_by, created_at, updated_at, content_hash)
-       VALUES (@id, @source_type, @library, @version, @topic_id, @title, @content, @url, @submitted_by, @created_at, @updated_at, @content_hash)`,
+      `INSERT OR REPLACE INTO documents (id, source_type, library, version, topic_id, title, content, url, submitted_by, created_at, updated_at, content_hash, status, verified_at)
+       VALUES (@id, @source_type, @library, @version, @topic_id, @title, @content, @url, @submitted_by, @created_at, @updated_at, @content_hash, @status, @verified_at)`,
+    );
+    const setSupersededBy = db.prepare(
+      `UPDATE documents SET superseded_by = @target
+       WHERE id = @id AND status = 'superseded' AND superseded_by IS NULL
+         AND EXISTS (SELECT 1 FROM documents WHERE id = @target)`,
     );
     const insertChunk = db.prepare(
-      `INSERT OR REPLACE INTO chunks (id, document_id, content, chunk_index, created_at)
-       VALUES (@id, @document_id, @content, @chunk_index, @created_at)`,
+      `INSERT OR REPLACE INTO chunks (id, document_id, content, chunk_index, created_at, heading_path, page_start, page_end)
+       VALUES (@id, @document_id, @content, @chunk_index, @created_at, @heading_path, @page_start, @page_end)`,
     );
     const insertRating = db.prepare(
       `INSERT OR REPLACE INTO ratings (id, document_id, chunk_id, rating, feedback, suggested_correction, rated_by, created_at)
@@ -165,12 +200,18 @@ export function importFromBackup(db: Database.Database, backupPath: string): Exp
     const insertWebhook = hasWebhooks ? tryPrepareWebhookInsert(db) : null;
 
     const importAll = db.transaction(() => {
+      const pointers = supersededPointersOutside(db, parsed.documents);
       for (const topic of parsed.topics) insertTopic.run(topic);
       for (const doc of parsed.documents) {
-        if (doc.content_hash === undefined) doc.content_hash = null;
-        insertDocument.run(doc);
+        insertDocument.run(withDocumentDefaults(doc));
+        if (typeof doc.id === "string" && typeof doc.superseded_by === "string") {
+          pointers.push({ id: doc.id, target: doc.superseded_by });
+        }
       }
-      for (const chunk of parsed.chunks) insertChunk.run(chunk);
+      for (const pointer of pointers) setSupersededBy.run(pointer);
+      for (const chunk of parsed.chunks) {
+        insertChunk.run({ heading_path: null, page_start: null, page_end: null, ...chunk });
+      }
       for (const rating of parsed.ratings) insertRating.run(rating);
 
       if (insertWebhook && parsed.webhooks) {

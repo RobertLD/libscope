@@ -58,7 +58,7 @@ For Claude Code:
 claude mcp add --scope user libscope -- npx -y libscope serve
 ```
 
-The server has 11 core tools (`search`, `ask`, `get-document`, `list-documents`, `overview`, `submit-document`, `update-document`, `delete-document`, `rate-document`, `link-documents`, `task`). Set `LIBSCOPE_MCP_TOOLSETS=admin` to add `sync`, `install-pack`, `list-packs` and `reindex-documents`. Under MCP, `ask` returns the retrieved context by default, and your assistant writes the answer.
+The server has 13 core tools (`search`, `ask`, `get-document`, `grep-document`, `list-documents`, `overview`, `submit-document`, `update-document`, `mark-document`, `delete-document`, `rate-document`, `link-documents`, `task`). Set `LIBSCOPE_MCP_TOOLSETS=admin` to add `sync`, `install-pack`, `list-packs` and `reindex-documents`. Under MCP, `ask` returns the retrieved context by default, and your assistant writes the answer.
 
 ### SDK (Node.js)
 

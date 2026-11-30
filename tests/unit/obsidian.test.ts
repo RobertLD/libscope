@@ -3,6 +3,7 @@ import {
   parseObsidianMarkdown,
   syncObsidianVault,
   disconnectVault,
+  type ObsidianConfig,
 } from "../../src/connectors/obsidian.js";
 import { createTestDb, createTestDbWithVec } from "../fixtures/test-db.js";
 import { MockEmbeddingProvider } from "../fixtures/mock-provider.js";
@@ -397,6 +398,178 @@ describe("syncObsidianVault", () => {
     });
 
     expect(result.updated).toBe(1);
+  });
+
+  describe("re-sync of a changed note", () => {
+    const VAULT: ObsidianConfig = {
+      vaultPath: "/vault",
+      topicMapping: "folder",
+      excludePatterns: [],
+    };
+    const NOTE_URL = "obsidian:///vault/note1.md";
+
+    async function syncNote(
+      body: string,
+      mtime: string,
+      config: ObsidianConfig = VAULT,
+    ): Promise<string> {
+      const saved = mockedWriteFileSync.mock.calls.at(-1)?.[1];
+      setupVaultFs({ "note1.md": body }, { "note1.md": new Date(mtime) });
+      if (typeof saved === "string") {
+        mockedExistsSync.mockReturnValue(true);
+        const readVault = mockedReadFileSync.getMockImplementation();
+        mockedReadFileSync.mockImplementation((p: unknown, encoding?: unknown) =>
+          String(p).endsWith("connectors.json") ? saved : readVault!(p, encoding as BufferEncoding),
+        );
+      }
+      await syncObsidianVault(db, provider, config);
+      const row = db.prepare("SELECT id FROM documents WHERE url = ?").get(NOTE_URL) as {
+        id: string;
+      };
+      return row.id;
+    }
+
+    function documentIds(): string[] {
+      const rows = db.prepare("SELECT id FROM documents ORDER BY id").all() as Array<{
+        id: string;
+      }>;
+      return rows.map((r) => r.id);
+    }
+
+    it("keeps the status of the note and the pointers at it", async () => {
+      const first = await syncNote("# Note 1\n\nOriginal content.", "2024-01-01T00:00:00.000Z");
+      db.prepare(
+        "INSERT INTO documents (id, source_type, title, content, status, superseded_by) VALUES ('old', 'manual', 'Old', 'c', 'superseded', ?)",
+      ).run(first);
+      db.prepare("UPDATE documents SET status = 'wrong' WHERE id = ?").run(first);
+
+      const second = await syncNote("# Note 1\n\nUpdated content.", "2024-02-01T00:00:00.000Z");
+
+      expect(second).not.toBe(first);
+      expect(documentIds()).toEqual(["old", second].sort());
+      expect(db.prepare("SELECT status FROM documents WHERE id = ?").get(second)).toEqual({
+        status: "wrong",
+      });
+      expect(
+        db.prepare("SELECT status, superseded_by FROM documents WHERE id = 'old'").get(),
+      ).toEqual({ status: "superseded", superseded_by: second });
+    });
+
+    it("keeps the document when only the modified time changed", async () => {
+      const first = await syncNote("# Note 1\n\nContent.", "2024-01-01T00:00:00.000Z");
+      const second = await syncNote("# Note 1\n\nContent.", "2024-02-01T00:00:00.000Z");
+      expect(second).toBe(first);
+      expect(documentIds()).toEqual([first]);
+    });
+
+    describe("frontmatter-only change", () => {
+      const BODY = "\n# Note 1\n\nContent.";
+      const FRONTMATTER_VAULT: ObsidianConfig = { ...VAULT, topicMapping: "frontmatter" };
+
+      function note(frontmatter: string): string {
+        return `---\n${frontmatter}\n---\n${BODY}`;
+      }
+
+      function tagNames(docId: string): string[] {
+        const rows = db
+          .prepare(
+            "SELECT t.name FROM tags t JOIN document_tags dt ON dt.tag_id = t.id WHERE dt.document_id = ? ORDER BY t.name",
+          )
+          .all(docId) as Array<{ name: string }>;
+        return rows.map((r) => r.name);
+      }
+
+      function topicName(docId: string): string | null {
+        const row = db
+          .prepare(
+            "SELECT t.name FROM documents d LEFT JOIN topics t ON t.id = d.topic_id WHERE d.id = ?",
+          )
+          .get(docId) as { name: string | null };
+        return row.name;
+      }
+
+      it("applies a new title and keeps the ID, status and verified time", async () => {
+        const first = await syncNote(note("title: Old Title"), "2024-01-01T00:00:00.000Z");
+        db.prepare(
+          "UPDATE documents SET status = 'wrong', verified_at = '2024-01-02 00:00:00' WHERE id = ?",
+        ).run(first);
+
+        const second = await syncNote(note("title: New Title"), "2024-02-01T00:00:00.000Z");
+
+        expect(second).toBe(first);
+        expect(
+          db.prepare("SELECT title, status, verified_at FROM documents WHERE id = ?").get(first),
+        ).toEqual({ title: "New Title", status: "wrong", verified_at: "2024-01-02 00:00:00" });
+      });
+
+      it("falls back to the file name when the title is removed", async () => {
+        const first = await syncNote(note("title: Old Title"), "2024-01-01T00:00:00.000Z");
+        await syncNote(note("tags: [alpha]"), "2024-02-01T00:00:00.000Z");
+        expect(db.prepare("SELECT title FROM documents WHERE id = ?").get(first)).toEqual({
+          title: "note1",
+        });
+      });
+
+      it("removes a tag that left the frontmatter and adds a new one", async () => {
+        const first = await syncNote(note("tags: [alpha, beta]"), "2024-01-01T00:00:00.000Z");
+        expect(tagNames(first)).toEqual(["alpha", "beta"]);
+
+        const second = await syncNote(note("tags: [Alpha, gamma]"), "2024-02-01T00:00:00.000Z");
+
+        expect(second).toBe(first);
+        expect(tagNames(first)).toEqual(["alpha", "gamma"]);
+      });
+
+      it("removes every tag when the frontmatter has none", async () => {
+        const first = await syncNote(note("tags: [alpha, beta]"), "2024-01-01T00:00:00.000Z");
+        await syncNote(note("title: Note"), "2024-02-01T00:00:00.000Z");
+        expect(tagNames(first)).toEqual([]);
+      });
+
+      it("applies a changed topic and clears a removed one", async () => {
+        const first = await syncNote(
+          note("topic: guides"),
+          "2024-01-01T00:00:00.000Z",
+          FRONTMATTER_VAULT,
+        );
+        expect(topicName(first)).toBe("guides");
+
+        const second = await syncNote(
+          note("topic: reference"),
+          "2024-02-01T00:00:00.000Z",
+          FRONTMATTER_VAULT,
+        );
+        expect(second).toBe(first);
+        expect(topicName(first)).toBe("reference");
+
+        await syncNote(note("title: note1"), "2024-03-01T00:00:00.000Z", FRONTMATTER_VAULT);
+        expect(topicName(first)).toBeNull();
+      });
+
+      it("writes no version when nothing in the frontmatter changed", async () => {
+        const first = await syncNote(note("title: Same"), "2024-01-01T00:00:00.000Z");
+        await syncNote(note("title: Same"), "2024-02-01T00:00:00.000Z");
+        expect(
+          db
+            .prepare("SELECT COUNT(*) AS n FROM document_versions WHERE document_id = ?")
+            .get(first),
+        ).toEqual({ n: 0 });
+      });
+    });
+
+    it("deletes the tracked document when it is stored under another URL", async () => {
+      const first = await syncNote("# Note 1\n\nOriginal content.", "2024-01-01T00:00:00.000Z");
+      db.prepare("UPDATE documents SET url = '/moved/note1.md' WHERE id = ?").run(first);
+      const second = await syncNote("# Note 1\n\nUpdated content.", "2024-02-01T00:00:00.000Z");
+      expect(documentIds()).toEqual([second]);
+    });
+
+    it("indexes the note again when the tracked document was deleted", async () => {
+      const first = await syncNote("# Note 1\n\nOriginal content.", "2024-01-01T00:00:00.000Z");
+      db.prepare("DELETE FROM documents WHERE id = ?").run(first);
+      const second = await syncNote("# Note 1\n\nUpdated content.", "2024-02-01T00:00:00.000Z");
+      expect(documentIds()).toEqual([second]);
+    });
   });
 
   it("should detect deleted files and remove documents", async () => {

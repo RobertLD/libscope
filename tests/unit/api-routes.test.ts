@@ -85,14 +85,27 @@ const CASES: Record<string, RouteCases> = {
     bad: (f) => ({ path: doc(f), query: { offset: "-1" } }),
     missing: () => ({ path: `${V}/documents/nope` }),
   },
+  "GET /api/v1/documents/:documentId/grep": {
+    ok: (f) => ({ path: doc(f, "/grep"), query: { pattern: "static" } }),
+    bad: (f) => ({ path: doc(f, "/grep"), query: { pattern: "(", regex: "true" } }),
+    missing: () => ({ path: `${V}/documents/nope/grep`, query: { pattern: "x" } }),
+  },
   "GET /api/v1/documents": {
-    ok: () => ({ path: `${V}/documents`, query: { topic: "Guides", limit: "5" } }),
+    ok: () => ({
+      path: `${V}/documents`,
+      query: { topic: "Guides", status: "current", limit: "5" },
+    }),
     bad: () => ({ path: `${V}/documents`, query: { limit: "0" } }),
   },
   "PATCH /api/v1/documents/:documentId": {
     ok: (f) => ({ path: doc(f), body: { title: "Renamed", tags: ["a", "b"] } }),
     bad: (f) => ({ path: doc(f), body: {} }),
     missing: () => ({ path: `${V}/documents/nope`, body: { title: "x" } }),
+  },
+  "POST /api/v1/documents/:documentId/mark": {
+    ok: (f) => ({ path: doc(f, "/mark"), body: { supersededBy: f.docB, verified: true } }),
+    bad: (f) => ({ path: doc(f, "/mark"), body: { status: "obsolete" } }),
+    missing: () => ({ path: `${V}/documents/nope/mark`, body: { status: "wrong" } }),
   },
   "DELETE /api/v1/documents/:documentId": {
     ok: (f) => ({ path: doc(f) }),
@@ -116,6 +129,14 @@ const CASES: Record<string, RouteCases> = {
   "GET /api/v1/search": {
     ok: () => ({ path: `${V}/search`, query: { query: "typescript", tags: "intro,guide" } }),
     bad: () => ({ path: `${V}/search` }),
+  },
+  "POST /api/v1/search/evaluate": {
+    ok: () => ({
+      path: `${V}/search/evaluate`,
+      body: { queries: [{ query: "typescript", expected: ["TypeScript intro"] }] },
+    }),
+    okStatus: 202,
+    bad: () => ({ path: `${V}/search/evaluate`, body: { queries: [] } }),
   },
   "POST /api/v1/ask": {
     ok: () => ({ path: `${V}/ask`, body: { question: "What is TypeScript?" } }),
@@ -485,6 +506,91 @@ describe("REST routes generated from operations", () => {
     });
     const result = JSON.parse(task.result ?? "null") as { documents: Array<{ title: string }> };
     expect(JSON.stringify(result)).toContain("Queued");
+  });
+
+  it("greps a document with booleans and numbers from the query string", async () => {
+    await updateDocument(db, new MockEmbeddingProvider(), fixtures.docA, {
+      content: "first line\nTypeScript adds STATIC types\nthird line\nfourth line",
+    });
+    const grep = (query: Record<string, string>): Promise<Reply> =>
+      send("GET", { path: `${V}/documents/${fixtures.docA}/grep`, query });
+
+    const sensitive = await grep({ pattern: "static t.pes", regex: "true" });
+    expect(sensitive.body.data).toMatchObject({ totalMatches: 0, blocks: [] });
+
+    const reply = await grep({
+      pattern: "static t.pes",
+      regex: "true",
+      ignoreCase: "true",
+      context: "1",
+      maxMatches: "1",
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.body.data).toEqual({
+      documentId: fixtures.docA,
+      title: "TypeScript intro",
+      lineCount: 4,
+      totalMatches: 1,
+      shownMatches: 1,
+      truncated: false,
+      blocks: [
+        {
+          lines: [
+            { line: 1, text: "first line", match: false },
+            { line: 2, text: "TypeScript adds STATIC types", match: true },
+            { line: 3, text: "third line", match: false },
+          ],
+        },
+      ],
+    });
+
+    const literal = await grep({ pattern: "t.pes", regex: "false", ignoreCase: "true" });
+    expect(literal.body.data).toMatchObject({ totalMatches: 0 });
+    const slow = await grep({ pattern: "(", regex: "true" });
+    expect(slow.body.error?.message).toContain("Invalid regular expression");
+    expect((await grep({ pattern: "a", context: "11" })).status).toBe(400);
+    expect((await grep({ pattern: "a", regex: "yes" })).status).toBe(400);
+  });
+
+  it("evaluates search as a background task and reports recall and MRR", async () => {
+    const started = await send("POST", {
+      path: `${V}/search/evaluate`,
+      body: {
+        queries: [
+          { query: "typescript", expected: ["typescript INTRO", "No such document"] },
+          { query: "javascript server", expected: [fixtures.docB] },
+        ],
+        k: 3,
+      },
+    });
+    expect(started.status).toBe(202);
+    const data = started.body.data as { taskId: string; operation: string };
+    expect(data.operation).toBe("evaluate-search");
+    expect(started.headers["location"]).toBe(`${V}/tasks/${data.taskId}`);
+
+    let task: { status: string; result?: string } = { status: "running" };
+    await vi.waitFor(async () => {
+      const polled = await send("GET", { path: `${V}/tasks/${data.taskId}` });
+      task = polled.body.data as typeof task;
+      expect(task.status).toBe("completed");
+    });
+    const report = JSON.parse(task.result ?? "null") as {
+      k: number;
+      queryCount: number;
+      recall: number;
+      queries: Array<{ recall: number; unresolved: string[] }>;
+    };
+    expect(report).toMatchObject({ k: 3, queryCount: 2, recall: 0.75 });
+    expect(report.queries[0]).toMatchObject({ recall: 0.5, unresolved: ["No such document"] });
+
+    const tasksBefore = taskRegistry.list().length;
+    const invalid = await send("POST", {
+      path: `${V}/search/evaluate`,
+      body: { queries: [{ query: "q", expected: ["x"] }], rerank: true },
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error?.message).toContain("rerank: true needs a reranker");
+    expect(taskRegistry.list()).toHaveLength(tasksBefore);
   });
 
   it("coerces query values by the operation schema (numbers, booleans, arrays)", async () => {

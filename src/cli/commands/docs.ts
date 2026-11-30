@@ -1,4 +1,4 @@
-/** `libscope docs ...`: one document at a time (show, update, links, tags, ratings, versions). */
+/** `libscope docs ...`: one document at a time (show, grep, update, links, tags, ratings, versions). */
 import type { Command } from "commander";
 import { readFileSync } from "node:fs";
 import {
@@ -6,9 +6,11 @@ import {
   deleteDocumentOperation,
   documentHistoryOperation,
   getDocumentOperation,
+  grepDocumentOperation,
   linkDocumentsOperation,
   listDocumentsOperation,
   listLinksOperation,
+  markDocumentOperation,
   prerequisitesOperation,
   rateDocumentOperation,
   removeTagsOperation,
@@ -20,7 +22,10 @@ import {
   type ListResult,
 } from "../../core/operations/index.js";
 import type { DocumentView } from "../../core/document-view.js";
+import { DOCUMENT_STATUSES, documentStatusLabel } from "../../core/documents.js";
+import { formatGrepBlocks, grepCounts, type GrepResult } from "../../core/grep.js";
 import { LINK_TYPES } from "../../core/links.js";
+import { ValidationError } from "../../errors.js";
 import { confirmOrCancel } from "../confirm.js";
 import {
   addDocumentOptions,
@@ -47,7 +52,8 @@ function printDocumentList(result: ListResult<DocumentSummary>): void {
     console.log(`${d.documentId}  ${d.title}`);
     const lib = d.library ? ` | ${libraryLabel(d.library, d.version)}` : "";
     const url = d.url ? ` | ${d.url}` : "";
-    console.log(`    ${d.sourceType}${lib}${url} | updated ${d.updatedAt}`);
+    const status = d.status === "current" ? "" : ` | ${documentStatusLabel(d)}`;
+    console.log(`    ${d.sourceType}${lib}${url}${status} | updated ${d.updatedAt}`);
   }
 }
 
@@ -60,6 +66,8 @@ function printDocument(view: DocumentView): void {
   if (d.topicId) console.log(`Topic:     ${d.topicId}`);
   if (d.url) console.log(`URL:       ${d.url}`);
   console.log(`Added by:  ${d.submittedBy}  (${d.createdAt}, updated ${d.updatedAt})`);
+  if (d.status !== "current") console.log(`Status:    ${documentStatusLabel(d)}`);
+  if (d.verifiedAt) console.log(`Verified:  ${d.verifiedAt}`);
   if (view.tags.length > 0) console.log(`Tags:      ${view.tags.join(", ")}`);
   const r = view.ratings;
   if (r.totalRatings > 0) {
@@ -80,6 +88,33 @@ function printDocument(view: DocumentView): void {
       `\n... ${view.contentLength - view.nextOffset} more characters (--offset ${view.nextOffset})`,
     );
   }
+}
+
+interface GrepFlags {
+  regex?: boolean;
+  ignoreCase?: boolean;
+  context?: number;
+  maxMatches?: number;
+}
+
+export function grepInput(
+  documentId: string,
+  pattern: string,
+  flags: GrepFlags,
+): Record<string, unknown> {
+  return defined({
+    documentId,
+    pattern,
+    regex: flags.regex,
+    ignoreCase: flags.ignoreCase,
+    context: flags.context,
+    maxMatches: flags.maxMatches,
+  });
+}
+
+export function printGrep(result: GrepResult): void {
+  console.log(`${result.title} (${result.documentId}): ${grepCounts(result)}`);
+  console.log(result.blocks.length === 0 ? "No matching lines." : formatGrepBlocks(result));
 }
 
 interface UpdateFlags {
@@ -108,13 +143,42 @@ export function updateInput(documentId: string, flags: UpdateFlags): Record<stri
   });
 }
 
+interface MarkFlags {
+  status?: string;
+  /** A document ID, or false from --no-superseded-by. */
+  supersededBy?: string | false;
+  verified?: boolean;
+  unverified?: boolean;
+}
+
+export function markInput(documentId: string, flags: MarkFlags): Record<string, unknown> {
+  if (flags.verified === true && flags.unverified === true) {
+    throw new ValidationError("Give --verified or --unverified, not both");
+  }
+  let verified: boolean | undefined;
+  if (flags.verified === true) verified = true;
+  if (flags.unverified === true) verified = false;
+  if (flags.status === undefined && flags.supersededBy === undefined && verified === undefined) {
+    throw new ValidationError(
+      "Nothing to mark: give --status, --superseded-by, --no-superseded-by, --verified or --unverified",
+    );
+  }
+  return defined({
+    documentId,
+    status: flags.status,
+    supersededBy: flags.supersededBy === false ? null : flags.supersededBy,
+    verified,
+  });
+}
+
 function registerViewCommands(docs: Command): void {
   addDocumentOptions(docs.command("list").description("List documents, newest first"))
+    .option("--status <status>", `Only this status (${DOCUMENT_STATUSES.join(", ")})`)
     .option("--offset <n>", "Documents to skip (paging)", Number)
-    .action(async (flags: DocumentFlags & { offset?: number }) => {
+    .action(async (flags: DocumentFlags & { status?: string; offset?: number }) => {
       await run(
         listDocumentsOperation,
-        { ...documentInput(flags), ...defined({ offset: flags.offset }) },
+        { ...documentInput(flags), ...defined({ status: flags.status, offset: flags.offset }) },
         printDocumentList,
       );
     });
@@ -130,6 +194,17 @@ function registerViewCommands(docs: Command): void {
         defined({ documentId, offset: flags.offset, maxLength: flags.maxLength }),
         printDocument,
       );
+    });
+
+  docs
+    .command("grep <documentId> <pattern>")
+    .description("Show the lines of a document that contain a text or match a regular expression")
+    .option("-E, --regex", "Read the pattern as a regular expression (default: literal text)")
+    .option("-i, --ignore-case", "Match upper and lower case alike")
+    .option("-C, --context <n>", "Lines to show around each match (default 2, max 10)", Number)
+    .option("-m, --max-matches <n>", "Matching lines to show (default 50, max 200)", Number)
+    .action(async (documentId: string, pattern: string, flags: GrepFlags) => {
+      await run(grepDocumentOperation, grepInput(documentId, pattern, flags), printGrep);
     });
 
   docs
@@ -163,6 +238,22 @@ function registerEditCommands(docs: Command): void {
         (view) => console.log(`✓ Updated "${view.document.title}" (${documentId})`),
         { embeddings: true },
       );
+    });
+
+  docs
+    .command("mark <documentId>")
+    .description("Mark a document verified, superseded (optionally by another document) or wrong")
+    .option("--status <status>", `New status (${DOCUMENT_STATUSES.join(", ")})`)
+    .option("--superseded-by <documentId>", "Replacement document (implies status superseded)")
+    .option("--no-superseded-by", "Remove the replacement and keep the status")
+    .option("--verified", "Record now as the time the content was checked")
+    .option("--unverified", "Clear the verified time")
+    .action(async (documentId: string, flags: MarkFlags) => {
+      await run(markDocumentOperation, markInput(documentId, flags), (view) => {
+        const d = view.document;
+        const verified = d.verifiedAt ? `, verified ${d.verifiedAt}` : "";
+        console.log(`✓ Marked "${d.title}" (${documentId}): ${documentStatusLabel(d)}${verified}`);
+      });
     });
 
   docs

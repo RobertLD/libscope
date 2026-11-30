@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { LibScopeConfig } from "../../config.js";
 import { ConfigError, ValidationError } from "../../errors.js";
 import type { EmbeddingProvider } from "../../providers/embedding.js";
+import { createReranker, type Reranker } from "../../providers/reranker.js";
 import type { Chunker } from "../indexing.js";
 import { createLlmProvider, isPassthroughMode, type LlmProvider, type LlmSurface } from "../rag.js";
 import { taskRegistry, type Task } from "../tasks.js";
@@ -43,6 +44,8 @@ export interface OperationContext {
   onProgress?: ((p: ProgressEvent) => void) | undefined;
   /** Custom chunker used by `add` for inline content and local files (SDK only). */
   chunker?: Chunker | undefined;
+  /** The reranker of `search.reranker`; undefined when none is configured. */
+  reranker?: Reranker | undefined;
   /** True when `ask` should return context for the caller to answer (passthrough). */
   isPassthrough(): boolean;
   /** The configured LLM provider, created on first use; null when none is configured. */
@@ -167,14 +170,19 @@ export interface CreateContextOptions {
   chunker?: Chunker | undefined;
   /** Use this LLM instead of the configured one (null: none). */
   llm?: LlmProvider | null | undefined;
+  /** Use this reranker instead of the configured one (null: none). */
+  reranker?: Reranker | null | undefined;
 }
 
 /** Build an OperationContext. The LLM is created from config on first `getLlm()` call. */
 export function createOperationContext(options: CreateContextOptions): OperationContext {
-  const { llm: injected, ...rest } = options;
+  const { llm: injected, reranker: givenReranker, ...rest } = options;
   let llm: LlmProvider | null | undefined = injected;
+  const reranker =
+    givenReranker === undefined ? createReranker(options.config) : (givenReranker ?? undefined);
   return {
     ...rest,
+    reranker,
     isPassthrough: (): boolean =>
       injected === undefined && isPassthroughMode(options.config, { surface: options.surface }),
     getLlm: (): LlmProvider | null => {

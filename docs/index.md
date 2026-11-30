@@ -19,7 +19,7 @@ features:
     details: Hybrid search that combines vector similarity (sqlite-vec) with FTS5 full-text search. Find what you need, even when you don't know the exact words.
   - icon: 🤖
     title: MCP Integration
-    details: 11 core tools for AI assistants (search, ask, read, add, rate, link), plus an optional admin toolset. Works with Claude, Cursor, VS Code, and any MCP-compatible client.
+    details: 13 core tools for AI assistants (search, ask, read, add, rate, link), plus an optional admin toolset. Works with Claude, Cursor, VS Code, and any MCP-compatible client.
   - icon: 🔗
     title: Connectors
     details: Pull in docs from Obsidian, Notion, Confluence, Slack, OneNote, documentation sites, and GitHub/GitLab repositories. Keep everything in one place.

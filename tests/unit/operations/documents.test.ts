@@ -8,6 +8,7 @@ import {
   documentHistoryOperation,
   getDocumentOperation,
   listDocumentsOperation,
+  markDocumentOperation,
   rateDocumentOperation,
   rollbackDocumentOperation,
   startOperationTask,
@@ -130,6 +131,100 @@ describe("document operations", () => {
 
     it("rejects limit 0", async () => {
       await expectValidationError(run(listDocumentsOperation, t.ctx, { limit: 0 }));
+    });
+
+    it("filters by status with a matching total, and shows the lifecycle of each item", async () => {
+      const a = await addDoc(t, "One");
+      const b = await addDoc(t, "Two");
+      const c = await addDoc(t, "Three");
+      await addDoc(t, "Four");
+      await run(markDocumentOperation, t.ctx, { documentId: a, supersededBy: c });
+      await run(markDocumentOperation, t.ctx, { documentId: b, supersededBy: c });
+      await run(markDocumentOperation, t.ctx, { documentId: c, status: "wrong" });
+
+      const superseded = await run(listDocumentsOperation, t.ctx, {
+        status: "superseded",
+        limit: 1,
+      });
+      expect(superseded.total).toBe(2);
+      expect(superseded.items).toHaveLength(1);
+      expect(superseded.items[0]).toMatchObject({ status: "superseded", supersededBy: c });
+
+      const wrong = await run(listDocumentsOperation, t.ctx, { status: "wrong" });
+      expect(wrong.items.map((d) => d.documentId)).toEqual([c]);
+      expect((await run(listDocumentsOperation, t.ctx, { status: "current" })).total).toBe(1);
+      expect((await run(listDocumentsOperation, t.ctx, {})).total).toBe(4);
+      const all = await run(listDocumentsOperation, t.ctx, {});
+      expect(all.items.every((d) => d.verifiedAt === null)).toBe(true);
+    });
+
+    it("rejects an unknown status", async () => {
+      await expectValidationError(run(listDocumentsOperation, t.ctx, { status: "obsolete" }));
+    });
+  });
+
+  describe("mark-document", () => {
+    it("returns the document view without content", async () => {
+      const a = await addDoc(t, "Old guide");
+      const b = await addDoc(t, "New guide");
+      const view = await run(markDocumentOperation, t.ctx, {
+        documentId: a,
+        supersededBy: b,
+        verified: true,
+      });
+      expect(view.document).toMatchObject({
+        documentId: a,
+        title: "Old guide",
+        status: "superseded",
+        supersededBy: b,
+      });
+      expect(view.document.verifiedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+      expect(view.content).toBe("");
+      expect(view.contentLength).toBeGreaterThan(0);
+      expect(view.tags).toEqual([]);
+
+      const shown = await run(getDocumentOperation, t.ctx, { documentId: a });
+      expect(shown.document).toMatchObject({ status: "superseded", supersededBy: b });
+    });
+
+    it("clears the replacement with null", async () => {
+      const a = await addDoc(t, "Old guide");
+      const b = await addDoc(t, "New guide");
+      await run(markDocumentOperation, t.ctx, { documentId: a, supersededBy: b });
+      const view = await run(markDocumentOperation, t.ctx, { documentId: a, supersededBy: null });
+      expect(view.document).toMatchObject({ status: "superseded", supersededBy: null });
+    });
+
+    it("is a write that is not idempotent, with a REST route", () => {
+      expect(markDocumentOperation.annotations).toBeUndefined();
+      expect(markDocumentOperation.http).toEqual({
+        method: "POST",
+        path: "/documents/:documentId/mark",
+      });
+      expect(markDocumentOperation.group).toBe("documents");
+    });
+
+    it("rejects invalid input", async () => {
+      const a = await addDoc(t, "Guide");
+      const mark = (input: Record<string, unknown>): Promise<unknown> =>
+        run(markDocumentOperation, t.ctx, { documentId: a, ...input });
+      await expectValidationError(mark({}));
+      await expectValidationError(mark({ status: "obsolete" }));
+      await expectValidationError(mark({ status: "" }));
+      await expectValidationError(mark({ supersededBy: "" }));
+      await expectValidationError(mark({ supersededBy: a }));
+      await expectValidationError(mark({ verified: "yes" }));
+      await expectValidationError(run(markDocumentOperation, t.ctx, { status: "wrong" }));
+    });
+
+    it("throws DocumentNotFoundError for an unknown document or replacement", async () => {
+      const a = await addDoc(t, "Guide");
+      await expect(
+        run(markDocumentOperation, t.ctx, { documentId: "nope", status: "wrong" }),
+      ).rejects.toBeInstanceOf(DocumentNotFoundError);
+      await expect(
+        run(markDocumentOperation, t.ctx, { documentId: a, supersededBy: "nope" }),
+      ).rejects.toBeInstanceOf(DocumentNotFoundError);
     });
   });
 
