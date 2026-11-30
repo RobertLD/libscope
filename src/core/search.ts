@@ -517,13 +517,18 @@ function supersededScore(score: number): number {
   return score / SUPERSEDED_PENALTY;
 }
 
+/** True when a hit is in a superseded document and status is not ignored. */
+function isPenalized(result: SearchResult, options: SearchOptions): boolean {
+  return result.status === "superseded" && options.documentStatus !== "any";
+}
+
 /** Title boost, sort by score, then the penalty for superseded documents. */
 function rankResults(results: SearchResult[], options: SearchOptions): SearchResult[] {
   const boosted = applyTitleBoost(results, options.query);
   boosted.sort((a, b) => b.score - a.score);
-  if (options.documentStatus === "any") return boosted;
+  if (!boosted.some((r) => isPenalized(r, options))) return boosted;
   const penalized = boosted.map((r) => {
-    if (r.status !== "superseded") return r;
+    if (!isPenalized(r, options)) return r;
     return {
       ...r,
       score: supersededScore(r.score),
@@ -573,8 +578,7 @@ async function rerankTop(
   const scored = pool.map((result, index) => {
     const probability = probabilities[index] ?? 0;
     rerankScores.set(result.chunkId, probability);
-    const penalized = result.status === "superseded" && options.documentStatus !== "any";
-    const effective = penalized ? probability * SUPERSEDED_PENALTY : probability;
+    const effective = isPenalized(result, options) ? supersededScore(probability) : probability;
     return {
       index,
       effective,
@@ -691,6 +695,18 @@ function finalizeResponse(
   };
 }
 
+/**
+ * Vector and FTS candidates to fetch for a page that ends at `pageEnd`: three times the page
+ * end, and at least the reranker's pool when a reranker is set.
+ */
+function candidateLimitFor(options: SearchOptions, pageEnd: number): number {
+  const overfetchFactor = 3;
+  const maxCandidateLimit = 5000;
+  const rerankPool =
+    options.reranker === undefined ? 0 : (options.rerankTopN ?? DEFAULT_RERANK_TOP_N);
+  return Math.min(Math.max(pageEnd * overfetchFactor, rerankPool), maxCandidateLimit);
+}
+
 /** Perform semantic search across indexed documents. */
 export async function searchDocuments(
   db: Database.Database,
@@ -709,14 +725,7 @@ export async function searchDocuments(
   const queryEmbedding = await provider.embed(options.query);
   const vecBuffer = Buffer.from(new Float32Array(queryEmbedding).buffer);
 
-  const overfetchFactor = 3;
-  const maxCandidateLimit = 5000;
-  const rerankPool =
-    options.reranker === undefined ? 0 : (options.rerankTopN ?? DEFAULT_RERANK_TOP_N);
-  const candidateLimit = Math.min(
-    Math.max((offset + limit) * overfetchFactor, rerankPool),
-    maxCandidateLimit,
-  );
+  const candidateLimit = candidateLimitFor(options, offset + limit);
 
   let hybrid: { merged: SearchResult[]; totalCount: number; method: SearchMethod } | undefined;
   try {
@@ -764,10 +773,7 @@ export async function searchDocuments(
       rerankScores,
     );
     const page: Candidates = {
-      totalCount:
-        hybrid.method === "hybrid"
-          ? Math.max(processed.length, hybrid.totalCount)
-          : hybrid.totalCount,
+      totalCount: Math.max(processed.length, hybrid.totalCount),
       results: processed.slice(offset, offset + limit),
     };
     recordAnalytics(db, options, page, hybrid.method, startTime, analyticsEnabled);
@@ -1216,54 +1222,66 @@ export function getRelatedChunks(
 
   // Optional: blend in explicitly linked documents
   if (options.includeLinkedDocuments) {
-    const linkedDocs = db
-      .prepare(
-        `SELECT DISTINCT
-          CASE WHEN source_id = ? THEN target_id ELSE source_id END AS linked_doc_id
-        FROM document_links
-        WHERE source_id = ? OR target_id = ?`,
-      )
-      .all(sourceChunk.documentId, sourceChunk.documentId, sourceChunk.documentId) as {
-      linked_doc_id: string;
-    }[];
-
-    const presentDocIds = new Set(results.map((r) => r.documentId));
-    for (const { linked_doc_id } of linkedDocs) {
-      if (!presentDocIds.has(linked_doc_id)) {
-        const linkedChunk = validateRow(
-          LinkedChunkSchema.optional(),
-          db
-            .prepare(
-              `SELECT c.id AS chunk_id, c.document_id, c.content AS chunk_content, c.chunk_index,
-                      ${DOC_RESULT_COLUMNS}
-               FROM chunks c
-               JOIN documents d ON d.id = c.document_id
-               WHERE c.document_id = ?${wrongFilter}
-               ORDER BY c.chunk_index ASC
-               LIMIT 1`,
-            )
-            .get(linked_doc_id),
-          "getRelatedChunks.linkedChunk",
-        );
-        if (linkedChunk) {
-          results.push(
-            toResult(linkedChunk, 0.6, {
-              method: "vector",
-              rawScore: 0.6,
-              boostFactors: ["linked_document"],
-              details: "Explicitly linked document",
-            }),
-          );
-        }
-      }
-    }
-    results.sort((a, b) => b.score - a.score);
+    results = blendLinkedDocuments(db, results, sourceChunk.documentId, wrongFilter);
   }
 
   // Trim to requested limit
   results = attachCitations(db, results.slice(0, limit));
 
   return { chunks: results, sourceChunk };
+}
+
+/**
+ * Add the first chunk of each document linked to `documentId` that `results` does not hold,
+ * at a fixed score, and sort by score.
+ */
+function blendLinkedDocuments(
+  db: Database.Database,
+  results: SearchResult[],
+  documentId: string,
+  wrongFilter: string,
+): SearchResult[] {
+  const linkedDocs = db
+    .prepare(
+      `SELECT DISTINCT
+        CASE WHEN source_id = ? THEN target_id ELSE source_id END AS linked_doc_id
+      FROM document_links
+      WHERE source_id = ? OR target_id = ?`,
+    )
+    .all(documentId, documentId, documentId) as {
+    linked_doc_id: string;
+  }[];
+
+  const firstChunk = db.prepare(
+    `SELECT c.id AS chunk_id, c.document_id, c.content AS chunk_content, c.chunk_index,
+            ${DOC_RESULT_COLUMNS}
+     FROM chunks c
+     JOIN documents d ON d.id = c.document_id
+     WHERE c.document_id = ?${wrongFilter}
+     ORDER BY c.chunk_index ASC
+     LIMIT 1`,
+  );
+  const presentDocIds = new Set(results.map((r) => r.documentId));
+  const blended = [...results];
+  for (const { linked_doc_id } of linkedDocs) {
+    if (presentDocIds.has(linked_doc_id)) continue;
+    const linkedChunk = validateRow(
+      LinkedChunkSchema.optional(),
+      firstChunk.get(linked_doc_id),
+      "getRelatedChunks.linkedChunk",
+    );
+    if (linkedChunk) {
+      blended.push(
+        toResult(linkedChunk, 0.6, {
+          method: "vector",
+          rawScore: 0.6,
+          boostFactors: ["linked_document"],
+          details: "Explicitly linked document",
+        }),
+      );
+    }
+  }
+  return blended.sort((a, b) => b.score - a.score);
 }
 
 /**

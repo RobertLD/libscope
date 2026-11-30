@@ -9,7 +9,7 @@ import { REBUILD_VECTOR_INDEX_HINT, isVectorDimensionError } from "../db/index-m
 import { getLogger } from "../logger.js";
 import { checkDuplicate } from "./dedup.js";
 import type { DedupOptions } from "./dedup.js";
-import { deleteChunkEmbeddings, type DocumentStatus } from "./documents.js";
+import { deleteChunkEmbeddings, supersedeChain, type DocumentStatus } from "./documents.js";
 import { extractAndStoreDocumentLinks } from "./links.js";
 import { emitEvent } from "./events.js";
 import { getParserForFile, getSupportedExtensions } from "./parsers/index.js";
@@ -240,13 +240,7 @@ export function chunkContentDetailed(
     const headingMatch = HEADING_LINE.exec(line);
 
     if (headingMatch && current.lines.length > 0) {
-      const breadcrumb = pushHeading(headingMatch, headingStack);
-      const started = openChunk(lineIndex, headingStack);
-      if (breadcrumb) {
-        appendLine(started, `Context: ${breadcrumb}`);
-        started.contextLines = 1;
-      }
-      flushChunk(started);
+      flushChunk(openHeadingChunk(lineIndex, headingMatch, headingStack));
     } else {
       if (headingMatch) pushHeading(headingMatch, headingStack);
       if (current.lines.length === 0) current = openChunk(lineIndex, headingStack);
@@ -259,16 +253,32 @@ export function chunkContentDetailed(
   }
 
   flushChunk();
+  return withOverlap(records, overlapFraction);
+}
 
-  if (overlapFraction > 0 && records.length > 1) {
-    const overlapped = addChunkOverlap(
-      records.map((r) => r.content),
-      overlapFraction,
-    );
-    return records.map((record, i) => ({ ...record, content: overlapped[i] ?? record.content }));
+/** The chunk a heading starts: its `Context:` breadcrumb line, when it has parent headings. */
+function openHeadingChunk(
+  lineIndex: number,
+  headingMatch: RegExpExecArray,
+  headingStack: Heading[],
+): OpenChunk {
+  const breadcrumb = pushHeading(headingMatch, headingStack);
+  const started = openChunk(lineIndex, headingStack);
+  if (breadcrumb) {
+    appendLine(started, `Context: ${breadcrumb}`);
+    started.contextLines = 1;
   }
+  return started;
+}
 
-  return records;
+/** `records` with the overlap text of the chunk before added to each content. */
+function withOverlap(records: ChunkRecord[], overlapFraction: number): ChunkRecord[] {
+  if (overlapFraction <= 0 || records.length <= 1) return records;
+  const overlapped = addChunkOverlap(
+    records.map((r) => r.content),
+    overlapFraction,
+  );
+  return records.map((record, i) => ({ ...record, content: overlapped[i] ?? record.content }));
 }
 
 /**
@@ -575,19 +585,6 @@ function handleUrlDedup(db: Database.Database, url: string, contentHash: string)
   };
 }
 
-/** The documents reached by following superseded_by pointers from a document. */
-function supersedeChain(db: Database.Database, startId: string | null): Set<string> {
-  const next = db.prepare("SELECT superseded_by FROM documents WHERE id = ?");
-  const chain = new Set<string>();
-  let current = startId;
-  while (current !== null && !chain.has(current)) {
-    chain.add(current);
-    const row = next.get(current) as { superseded_by: string | null } | undefined;
-    current = row?.superseded_by ?? null;
-  }
-  return chain;
-}
-
 /**
  * Give a re-indexed document the lifecycle of the document it replaces, and point the
  * documents that were superseded by the old one at the new one, except a referrer that the new
@@ -610,7 +607,7 @@ function carryLifecycle(db: Database.Database, docId: string, lifecycle: Replace
   );
   const chain = supersedeChain(db, supersededBy);
   for (const referrerId of lifecycle.referrerIds) {
-    if (!chain.has(referrerId)) repoint.run(docId, referrerId);
+    if (!chain.includes(referrerId)) repoint.run(docId, referrerId);
   }
 }
 

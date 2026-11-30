@@ -99,7 +99,7 @@ describe("search detail", () => {
       const ctx = { ...t.ctx, surface };
       const result = hit(await search({ query: QUERY }, ctx), long);
       expect(result.content).toContain("zeppelins");
-      expect(result.content.length).toBe(result.contentLength);
+      expect(result.content).toHaveLength(result.contentLength);
       expect(result.contentLength).toBeGreaterThan(HEAD_EXCERPT_CHARS);
     },
   );
@@ -123,7 +123,7 @@ describe("search detail", () => {
   it("returns a chunk shorter than an excerpt whole", async () => {
     const result = hit(await search({ query: QUERY, detail: "snippet" }), short);
     expect(result.content).toContain(SHORT);
-    expect(result.content.length).toBe(result.contentLength);
+    expect(result.content).toHaveLength(result.contentLength);
   });
 
   it("gives a hit without a term match the start of its chunk", async () => {
@@ -142,7 +142,7 @@ describe("search detail", () => {
 
   it("gives related content the start of its chunk", async () => {
     const full = hit(await search({ relatedTo: short }), long);
-    expect(full.content.length).toBe(full.contentLength);
+    expect(full.content).toHaveLength(full.contentLength);
     const result = hit(await search({ relatedTo: short, detail: "snippet" }), long);
     expect(result.content).toBe(headExcerpt(full.content));
     expect(result.contentLength).toBe(full.content.length);

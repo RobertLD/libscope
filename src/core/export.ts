@@ -156,6 +156,16 @@ function supersededPointersOutside(
   return rows.filter((row) => !restored.has(row.id));
 }
 
+/** A backup document with the columns that backups from older versions lack. */
+function withDocumentDefaults(doc: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...doc,
+    content_hash: doc.content_hash ?? null,
+    status: doc.status ?? "current",
+    verified_at: doc.verified_at ?? null,
+  };
+}
+
 /** Import knowledge base data from a JSON backup file. */
 export function importFromBackup(db: Database.Database, backupPath: string): ExportData {
   const log = getLogger();
@@ -193,10 +203,7 @@ export function importFromBackup(db: Database.Database, backupPath: string): Exp
       const pointers = supersededPointersOutside(db, parsed.documents);
       for (const topic of parsed.topics) insertTopic.run(topic);
       for (const doc of parsed.documents) {
-        if (doc.content_hash === undefined) doc.content_hash = null;
-        if (doc.status === undefined) doc.status = "current";
-        if (doc.verified_at === undefined) doc.verified_at = null;
-        insertDocument.run(doc);
+        insertDocument.run(withDocumentDefaults(doc));
         if (typeof doc.id === "string" && typeof doc.superseded_by === "string") {
           pointers.push({ id: doc.id, target: doc.superseded_by });
         }

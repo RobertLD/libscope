@@ -4,8 +4,9 @@
  * a level derived from both. Neither signal depends on the embedding model.
  */
 import type Database from "better-sqlite3";
-import { quoteFtsWord, sanitizeFtsWord } from "./fts-query.js";
+import { prepareChunkMatch, quoteFtsWord, sanitizeFtsWord } from "./fts-query.js";
 import { STOPWORDS } from "./stopwords.js";
+import { escapeRegExp } from "../utils/strings.js";
 
 export type RelevanceLevel = "high" | "medium" | "low";
 export type Confidence = RelevanceLevel | "none";
@@ -20,11 +21,11 @@ export interface Relevance {
   rerankScore: number | null;
 }
 
-export const COVERAGE_HIGH = 0.75;
-export const COVERAGE_MEDIUM = 0.4;
-export const LEXICAL_HIGH_MIN_TERMS = 2;
-export const RERANK_HIGH = 0.25;
-export const RERANK_MEDIUM = 0.01;
+const COVERAGE_HIGH = 0.75;
+const COVERAGE_MEDIUM = 0.4;
+const LEXICAL_HIGH_MIN_TERMS = 2;
+const RERANK_HIGH = 0.25;
+const RERANK_MEDIUM = 0.01;
 /** Queries with fewer terms are keyword lookups, which a cross-encoder scores unreliably. */
 export const RERANK_MIN_TERMS = 3;
 
@@ -34,12 +35,6 @@ const LEVEL_ORDER: readonly RelevanceLevel[] = ["low", "medium", "high"];
 const BRACKETS_AND_QUOTES = "()[]{}\"'`\u2018\u2019\u201C\u201D";
 const LEADING_PUNCTUATION = new Set(`?,;:!${BRACKETS_AND_QUOTES}`);
 const TRAILING_PUNCTUATION = new Set(`?,;:!.${BRACKETS_AND_QUOTES}`);
-const REGEX_SYNTAX = /[.*+?^${}()|[\]\\/]/g;
-
-/** `text` as a regular expression that matches it literally. */
-export function escapeRegExp(text: string): string {
-  return text.replaceAll(REGEX_SYNTAX, String.raw`\$&`);
-}
 
 /** `word` without the sentence punctuation, brackets and quotes around it (`c++` and `.net` stay). */
 function trimPunctuation(word: string): string {
@@ -108,27 +103,27 @@ export interface RelevanceHit {
 }
 
 /**
- * IDs of the hits whose chunk contains `term`. Matched through the keyword index so that
- * stemming is the same as in search; a plain substring test when the index is unavailable.
+ * For each term, the IDs of the hits whose chunk contains it. Matched through the keyword
+ * index so that stemming is the same as in search; a plain substring test when the index is
+ * unavailable.
  */
 function hitsContaining(
   db: Database.Database,
-  term: string,
+  terms: readonly string[],
   hits: readonly RelevanceHit[],
-): Set<string> {
-  const placeholders = hits.map(() => "?").join(", ");
+): Array<Set<string>> {
+  if (hits.length === 0) return [];
+  const chunkIds = hits.map((h) => h.chunkId);
   try {
-    const rows = db
-      .prepare(
-        `SELECT f.chunk_id AS id FROM chunks_fts f
-         WHERE chunks_fts MATCH ?
-           AND f.rowid IN (SELECT rowid FROM chunks WHERE id IN (${placeholders}))`,
-      )
-      .all(quoteFtsWord(term), ...hits.map((h) => h.chunkId)) as Array<{ id: string }>;
-    return new Set(rows.map((r) => r.id));
+    const statement = prepareChunkMatch(db, chunkIds.length);
+    return terms.map((term) => {
+      const rows = statement.all(quoteFtsWord(term), ...chunkIds) as Array<{ id: string }>;
+      return new Set(rows.map((r) => r.id));
+    });
   } catch {
-    return new Set(
-      hits.filter((h) => h.content.toLowerCase().includes(term)).map((h) => h.chunkId),
+    return terms.map(
+      (term) =>
+        new Set(hits.filter((h) => h.content.toLowerCase().includes(term)).map((h) => h.chunkId)),
     );
   }
 }
@@ -149,7 +144,7 @@ export function computeRelevance(
   rerankScores: ReadonlyMap<string, number>,
 ): Map<string, Relevance> {
   const terms = queryTerms(query);
-  const containing = hits.length === 0 ? [] : terms.map((term) => hitsContaining(db, term, hits));
+  const containing = hitsContaining(db, terms, hits);
   const inTitleMatchers = terms.map(wholeWordMatcher);
   const relevance = new Map<string, Relevance>();
   for (const hit of hits) {
@@ -182,7 +177,7 @@ export function computeRelevance(
  */
 export function pageConfidence(page: readonly Relevance[]): Confidence {
   if (page.length === 0) return "none";
-  const best = page.map((r) => r.level).reduce(higherLevel);
+  const best = page.reduce<RelevanceLevel>((level, r) => higherLevel(level, r.level), "low");
   if (best === "low" && page.every((r) => r.rerankScore !== null)) return "none";
   return best;
 }

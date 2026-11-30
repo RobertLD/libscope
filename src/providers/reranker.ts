@@ -2,13 +2,8 @@ import type { LibScopeConfig } from "../config.js";
 import { RerankerError } from "../errors.js";
 import { getLogger } from "../logger.js";
 import { mapSequential } from "../utils/async.js";
-import {
-  MODEL_FILES,
-  ensureModelFiles,
-  loadOnnxModel,
-  type LoadedModel,
-  type ModelDownloadEvent,
-} from "./model-files.js";
+import { truncateTokenIds } from "./local.js";
+import { loadLocalModel, type LoadedModel, type ModelDownloadEvent } from "./model-files.js";
 
 /** Scores how well each passage answers a query, reading the two together. */
 export interface Reranker {
@@ -49,8 +44,7 @@ export function buildPairInput(
   if (sep === undefined || queryIds.length < 2) {
     throw new RerankerError("The query has no [CLS] and [SEP] tokens");
   }
-  const query =
-    queryIds.length > maxQueryTokens ? [...queryIds.slice(0, maxQueryTokens - 1), sep] : queryIds;
+  const query = truncateTokenIds(queryIds, maxQueryTokens);
   const passage = passageIds.slice(0, Math.max(0, maxTokens - query.length - 1));
   const ids = [...query, ...passage, sep];
   const typeIds = ids.map((_, i) => (i < query.length ? 0 : 1));
@@ -86,8 +80,7 @@ export class LocalReranker implements Reranker {
   private async loadModel(): Promise<LoadedModel> {
     const log = getLogger();
     log.info(`Loading reranker model (${this.model})...`);
-    const modelDir = await ensureModelFiles(RERANKER_MODEL, MODEL_FILES, this.onDownloadProgress);
-    const loaded = await loadOnnxModel(modelDir);
+    const loaded = await loadLocalModel(RERANKER_MODEL, this.onDownloadProgress);
     log.info("Reranker model loaded successfully");
     return loaded;
   }

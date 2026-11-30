@@ -7,7 +7,7 @@ import type Database from "better-sqlite3";
 import { Script, createContext } from "node:vm";
 import { ValidationError } from "../errors.js";
 import { getDocument } from "./documents.js";
-import { escapeRegExp } from "./relevance.js";
+import { escapeRegExp } from "../utils/strings.js";
 
 /** Longest time a regular expression may take to scan a document. */
 export const GREP_TIME_LIMIT_MS = 500;

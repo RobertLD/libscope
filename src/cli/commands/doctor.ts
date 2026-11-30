@@ -5,7 +5,6 @@
  */
 import type { Command } from "commander";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
   getSecretsPath,
   getUserConfigPath,
@@ -24,7 +23,7 @@ import {
   type EmbeddingIndexIdentity,
 } from "../../db/index-meta.js";
 import { createEmbeddingProvider } from "../../providers/index.js";
-import { ONNX_FILE, getModelCacheDir } from "../../providers/model-files.js";
+import { isModelCached } from "../../providers/model-files.js";
 import { DEFAULT_RERANK_TOP_N, RERANKER_MODEL } from "../../providers/reranker.js";
 import { getGlobalOptions } from "../context.js";
 import { call, plural, print } from "../run.js";
@@ -105,7 +104,7 @@ function llmCheck(config: LibScopeConfig): { llm: string; check: DoctorCheck } {
 /** The reranker check, or undefined when `search.reranker` is not "local". */
 function rerankerCheck(config: LibScopeConfig): DoctorCheck | undefined {
   if (config.search?.reranker !== "local") return undefined;
-  const cached = existsSync(join(getModelCacheDir(), RERANKER_MODEL.repo, ONNX_FILE));
+  const cached = isModelCached(RERANKER_MODEL);
   const topN = config.search.rerankTopN ?? DEFAULT_RERANK_TOP_N;
   return {
     name: "reranker",

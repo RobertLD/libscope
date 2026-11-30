@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { EvalReport } from "../../core/evaluation.js";
 import { evaluateSearchOperation } from "../../core/operations/index.js";
 import { ValidationError } from "../../errors.js";
-import { defined } from "../options.js";
+import { addRankingOptions, defined, rankingInput, type RankingFlags } from "../options.js";
 import { run } from "../run.js";
 
 /** The queries of a query file: a JSON array, or an object with a `queries` array. */
@@ -29,19 +29,15 @@ export function readQueryFile(file: string): unknown[] {
   return queries as unknown[];
 }
 
-interface EvalFlags {
+interface EvalFlags extends RankingFlags {
   k?: number;
-  anyStatus?: boolean;
-  /** Commander sets this to true unless --no-rerank is given. */
-  rerank?: boolean;
 }
 
 export function evalInput(file: string, flags: EvalFlags): Record<string, unknown> {
   return defined({
     queries: readQueryFile(file),
     k: flags.k,
-    documentStatus: flags.anyStatus === true ? "any" : undefined,
-    rerank: flags.rerank === false ? false : undefined,
+    ...rankingInput(flags),
   });
 }
 
@@ -63,17 +59,15 @@ export function printEvalReport(report: EvalReport): void {
 }
 
 export function register(program: Command): void {
-  program
+  const evaluate = program
     .command("eval <file>")
     .description(
       "Run the queries of a JSON file against the index and report recall@k and MRR for their expected documents",
     )
-    .option("-k <n>", "Documents per query that count (default 5, max 50)", Number)
-    .option("--no-rerank", "Skip the configured reranker (search.reranker)")
-    .option("--any-status", "Ignore document status: include wrong and do not lower superseded")
-    .action(async (file: string, flags: EvalFlags) => {
-      await run(evaluateSearchOperation, evalInput(file, flags), printEvalReport, {
-        embeddings: true,
-      });
+    .option("-k <n>", "Documents per query that count (default 5, max 50)", Number);
+  addRankingOptions(evaluate).action(async (file: string, flags: EvalFlags) => {
+    await run(evaluateSearchOperation, evalInput(file, flags), printEvalReport, {
+      embeddings: true,
     });
+  });
 }

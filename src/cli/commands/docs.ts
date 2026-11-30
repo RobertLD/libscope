@@ -22,7 +22,7 @@ import {
   type ListResult,
 } from "../../core/operations/index.js";
 import type { DocumentView } from "../../core/document-view.js";
-import { DOCUMENT_STATUSES } from "../../core/documents.js";
+import { DOCUMENT_STATUSES, documentStatusLabel } from "../../core/documents.js";
 import { formatGrepBlocks, grepCounts, type GrepResult } from "../../core/grep.js";
 import { LINK_TYPES } from "../../core/links.js";
 import { ValidationError } from "../../errors.js";
@@ -52,14 +52,9 @@ function printDocumentList(result: ListResult<DocumentSummary>): void {
     console.log(`${d.documentId}  ${d.title}`);
     const lib = d.library ? ` | ${libraryLabel(d.library, d.version)}` : "";
     const url = d.url ? ` | ${d.url}` : "";
-    const status = d.status === "current" ? "" : ` | ${statusLabel(d)}`;
+    const status = d.status === "current" ? "" : ` | ${documentStatusLabel(d)}`;
     console.log(`    ${d.sourceType}${lib}${url}${status} | updated ${d.updatedAt}`);
   }
-}
-
-/** "superseded by <id>" / "superseded" / "wrong" / "current". */
-function statusLabel(d: Pick<DocumentSummary, "status" | "supersededBy">): string {
-  return d.supersededBy ? `${d.status} by ${d.supersededBy}` : d.status;
 }
 
 function printDocument(view: DocumentView): void {
@@ -71,7 +66,7 @@ function printDocument(view: DocumentView): void {
   if (d.topicId) console.log(`Topic:     ${d.topicId}`);
   if (d.url) console.log(`URL:       ${d.url}`);
   console.log(`Added by:  ${d.submittedBy}  (${d.createdAt}, updated ${d.updatedAt})`);
-  if (d.status !== "current") console.log(`Status:    ${statusLabel(d)}`);
+  if (d.status !== "current") console.log(`Status:    ${documentStatusLabel(d)}`);
   if (d.verifiedAt) console.log(`Verified:  ${d.verifiedAt}`);
   if (view.tags.length > 0) console.log(`Tags:      ${view.tags.join(", ")}`);
   const r = view.ratings;
@@ -257,7 +252,7 @@ function registerEditCommands(docs: Command): void {
       await run(markDocumentOperation, markInput(documentId, flags), (view) => {
         const d = view.document;
         const verified = d.verifiedAt ? `, verified ${d.verifiedAt}` : "";
-        console.log(`✓ Marked "${d.title}" (${documentId}): ${statusLabel(d)}${verified}`);
+        console.log(`✓ Marked "${d.title}" (${documentId}): ${documentStatusLabel(d)}${verified}`);
       });
     });
 

@@ -115,11 +115,14 @@ describe("doctor: reranker check", () => {
     });
   });
 
-  it("says when the model file is cached, and prints the check", async () => {
+  it("says when the model files are cached, and prints the check", async () => {
     process.env["LIBSCOPE_SEARCH_RERANKER"] = "local";
     invalidateConfigCache();
     const modelDir = join(home, ".libscope", "models", "cross-encoder", "ms-marco-MiniLM-L6-v2");
     mkdirSync(join(modelDir, "onnx"), { recursive: true });
+    writeFileSync(join(modelDir, "tokenizer.json"), "");
+    writeFileSync(join(modelDir, "tokenizer_config.json"), "");
+    expect(await doctor()).toContain("model is downloaded on the first reranked search");
     writeFileSync(join(modelDir, "onnx", "model.onnx"), "");
     try {
       expect(await doctor()).toContain(

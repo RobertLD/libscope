@@ -2,13 +2,7 @@ import { ConfigError, EmbeddingError } from "../errors.js";
 import type { EmbeddingProvider } from "./embedding.js";
 import { getLogger } from "../logger.js";
 import { mapSequential } from "../utils/async.js";
-import {
-  MODEL_FILES,
-  ensureModelFiles,
-  loadOnnxModel,
-  type LoadedModel,
-  type ModelDownloadEvent,
-} from "./model-files.js";
+import { loadLocalModel, type LoadedModel, type ModelDownloadEvent } from "./model-files.js";
 
 /** A model that the local provider can run. */
 interface LocalModel {
@@ -143,8 +137,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
   private async loadModel(): Promise<LoadedModel> {
     const log = getLogger();
     log.info(`Loading local embedding model (${this.model})...`);
-    const modelDir = await ensureModelFiles(this.localModel, MODEL_FILES, this.onDownloadProgress);
-    const loaded = await loadOnnxModel(modelDir);
+    const loaded = await loadLocalModel(this.localModel, this.onDownloadProgress);
     log.info("Local embedding model loaded successfully");
     return loaded;
   }

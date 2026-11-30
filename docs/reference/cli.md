@@ -139,7 +139,7 @@ Search by meaning and keywords. With no query on a terminal, start interactive s
 | `--max-per-doc <n>`       | At most this many chunks per document                                                                       |
 | `--context <n>`           | Neighbouring chunks to show around each result (0-2)                                                        |
 | `--any-status`            | Ignore document status: include wrong and do not lower superseded                                           |
-| `--no-rerank`             | Skip the configured reranker (search.reranker) for this search                                              |
+| `--no-rerank`             | Skip the configured reranker (search.reranker)                                                              |
 | `--detail <detail>`       | snippet: a short excerpt around the match; full: the whole chunk (default full). One of: `snippet`, `full`. |
 
 <!-- generated:end cli:search -->
@@ -163,8 +163,8 @@ Run the queries of a JSON file against the index and report recall@k and MRR for
 | Option         | Description                                                       |
 | -------------- | ----------------------------------------------------------------- |
 | `-k <n>`       | Documents per query that count (default 5, max 50)                |
-| `--no-rerank`  | Skip the configured reranker (search.reranker)                    |
 | `--any-status` | Ignore document status: include wrong and do not lower superseded |
+| `--no-rerank`  | Skip the configured reranker (search.reranker)                    |
 
 <!-- generated:end cli:eval -->
 

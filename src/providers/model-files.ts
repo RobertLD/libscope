@@ -17,9 +17,9 @@ import { withRetry } from "../utils/retry.js";
 const TOKENIZER_FILE = "tokenizer.json";
 const TOKENIZER_CONFIG_FILE = "tokenizer_config.json";
 // Full precision: the quantized export's vectors drift from the original model's.
-export const ONNX_FILE = "onnx/model.onnx";
+const ONNX_FILE = "onnx/model.onnx";
 /** The files of a model's ONNX export that loadOnnxModel reads. */
-export const MODEL_FILES = [TOKENIZER_FILE, TOKENIZER_CONFIG_FILE, ONNX_FILE] as const;
+const MODEL_FILES = [TOKENIZER_FILE, TOKENIZER_CONFIG_FILE, ONNX_FILE] as const;
 
 /** Download events while the model files are fetched (first use only). */
 export interface ModelDownloadEvent {
@@ -80,17 +80,25 @@ async function downloadModelFile(
   });
 }
 
+function missingModelFiles(modelDir: string): string[] {
+  return MODEL_FILES.filter((file) => !existsSync(join(modelDir, file)));
+}
+
+/** True when every file of the model is in the cache. */
+export function isModelCached(model: ModelSource): boolean {
+  return missingModelFiles(join(getModelCacheDir(), model.repo)).length === 0;
+}
+
 /**
- * Make sure `files` of the model are in the cache, downloading the missing ones, and return
+ * Make sure the files of the model are in the cache, downloading the missing ones, and return
  * the model's directory. `onProgress` is called only when something is downloaded.
  */
-export async function ensureModelFiles(
+async function ensureModelFiles(
   model: ModelSource,
-  files: readonly string[],
   onProgress: ((event: ModelDownloadEvent) => void) | undefined,
 ): Promise<string> {
   const modelDir = join(getModelCacheDir(), model.repo);
-  const missing = files.filter((file) => !existsSync(join(modelDir, file)));
+  const missing = missingModelFiles(modelDir);
   // One file at a time, so that download progress reports one file at a time.
   await forEachSequential(missing, (file) =>
     downloadModelFile(model, file, join(modelDir, file), onProgress),
@@ -118,8 +126,19 @@ export interface LoadedModel {
   Tensor: typeof Tensor;
 }
 
+/**
+ * Download the model's missing files, then load its tokenizer and ONNX session. `onProgress`
+ * is called only when something is downloaded.
+ */
+export async function loadLocalModel(
+  model: ModelSource,
+  onProgress: ((event: ModelDownloadEvent) => void) | undefined,
+): Promise<LoadedModel> {
+  return loadOnnxModel(await ensureModelFiles(model, onProgress));
+}
+
 /** Load the tokenizer and ONNX session from a directory that holds MODEL_FILES. */
-export async function loadOnnxModel(modelDir: string): Promise<LoadedModel> {
+async function loadOnnxModel(modelDir: string): Promise<LoadedModel> {
   // Dynamic imports so that commands without a model do not load the runtime.
   const [{ Tokenizer }, ort] = await Promise.all([
     import("@huggingface/tokenizers") as Promise<unknown> as Promise<TokenizersModule>,

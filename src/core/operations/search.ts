@@ -27,6 +27,14 @@ const documentStatus = z
       "any: status is ignored",
   );
 
+const rerank = z
+  .boolean()
+  .optional()
+  .describe(
+    "false: skip the configured reranker. " +
+      "Queries with fewer than 3 search terms are never reranked",
+  );
+
 /** `rerank: true` asks for a reranker, so one must be configured. */
 function assertRerankerFor(ctx: OperationContext, rerank: boolean | undefined): void {
   if (rerank === true && ctx.reranker === undefined) {
@@ -103,13 +111,7 @@ export const searchOperation = defineOperation({
           "No effect when the configured reranker runs",
       ),
     documentStatus,
-    rerank: z
-      .boolean()
-      .optional()
-      .describe(
-        "false: skip the configured reranker for this search. " +
-          "Queries with fewer than 3 search terms are never reranked",
-      ),
+    rerank,
     detail: z
       .enum(SEARCH_DETAILS)
       .default("full")
@@ -249,13 +251,7 @@ export const evaluateSearchOperation = defineOperation({
       .max(50)
       .default(5)
       .describe("Documents per query that count: recall@k and MRR look at the top k"),
-    rerank: z
-      .boolean()
-      .optional()
-      .describe(
-        "false: skip the configured reranker. " +
-          "Queries with fewer than 3 search terms are never reranked",
-      ),
+    rerank,
     documentStatus,
   }),
   annotations: { readOnly: true, longRunning: true },

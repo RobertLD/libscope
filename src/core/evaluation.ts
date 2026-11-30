@@ -8,6 +8,7 @@ import type { EmbeddingProvider } from "../providers/embedding.js";
 import type { Reranker } from "../providers/reranker.js";
 import type { Confidence } from "./relevance.js";
 import { searchDocuments, type DocumentStatusMode } from "./search.js";
+import { mapSequential } from "../utils/async.js";
 
 /** Chunks fetched per wanted document, so that k distinct documents are found. */
 const OVERFETCH_FACTOR = 4;
@@ -160,12 +161,12 @@ export async function evaluateSearch(
 ): Promise<EvalReport> {
   const resolve = documentResolver(db);
   const normalized = queries.map(normalizeQuery);
-  const results: EvalQueryResult[] = [];
-  for (const query of normalized) {
+  const results = await mapSequential(normalized, async (query, index) => {
     options.signal?.throwIfAborted();
-    results.push(await evaluateQuery(db, provider, query, resolve, options));
-    options.onProgress?.({ done: results.length, total: queries.length });
-  }
+    const result = await evaluateQuery(db, provider, query, resolve, options);
+    options.onProgress?.({ done: index + 1, total: queries.length });
+    return result;
+  });
   return {
     k: options.k,
     queryCount: results.length,

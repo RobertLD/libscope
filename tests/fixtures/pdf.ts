@@ -87,14 +87,14 @@ export function buildPdf(pageStreams: string[], options: PdfOptions = {}): Buffe
   if (outline.length > 0) catalog.push(`/Outlines ${outlineRootId} 0 R`);
   const dests = Object.entries(options.namedDests ?? {});
   if (dests.length > 0) {
-    catalog.push(
-      `/Dests << ${dests.map(([name, page]) => `/${name} [${pageRef(page)} /Fit]`).join(" ")} >>`,
-    );
+    const entries = dests.map(([name, page]) => `/${name} [${pageRef(page)} /Fit]`);
+    catalog.push(`/Dests << ${entries.join(" ")} >>`);
   }
 
+  const kids = pageIds.map((id) => `${id} 0 R`);
   const objects = [
     `<< ${catalog.join(" ")} >>`,
-    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageCount} >>`,
+    `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pageCount} >>`,
   ];
   for (const [i, stream] of pageStreams.entries()) {
     objects.push(

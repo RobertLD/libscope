@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { Citation, SearchResult } from "../../src/core/search.js";
+import type { SearchResult } from "../../src/core/search.js";
 import type { Task } from "../../src/core/tasks.js";
 import type { DocumentView } from "../../src/core/document-view.js";
 import {
@@ -18,41 +18,7 @@ import {
   formatTaskCancel,
   formatTaskList,
 } from "../../src/mcp/format.js";
-
-function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
-  return {
-    documentId: "doc-1",
-    chunkId: "chunk-1",
-    title: "Doc One",
-    content: "chunk body",
-    contentLength: 10,
-    sourceType: "manual",
-    library: null,
-    version: null,
-    topicId: null,
-    url: null,
-    score: 0.5,
-    avgRating: null,
-    scoreExplanation: { method: "vector", rawScore: 0.5, boostFactors: [], details: "" },
-    citation: makeCitation(),
-    status: "current",
-    supersededBy: null,
-    verifiedAt: null,
-    ...overrides,
-  };
-}
-
-function makeCitation(overrides: Partial<Citation> = {}): Citation {
-  return {
-    title: "Doc One",
-    headingPath: [],
-    page: null,
-    pageEnd: null,
-    source: null,
-    label: "Doc One",
-    ...overrides,
-  };
-}
+import { makeCitation, makeSearchResult } from "../fixtures/search-results.js";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -84,7 +50,11 @@ describe("MCP search output: confidence, relevance and status", () => {
   ): SearchResult["relevance"] => ({ level, termCoverage, titleCoverage: 0, rerankScore });
 
   it.each(["high", "medium"] as const)("shows the count with confidence %s", (confidence) => {
-    const text = formatSearchResults({ ...page([makeResult()], 42), confidence, reranked: false });
+    const text = formatSearchResults({
+      ...page([makeSearchResult()], 42),
+      confidence,
+      reranked: false,
+    });
     expect(text.split("\n")[0]).toBe(
       `Results 1-1 of 42 · confidence: ${confidence} — next page: offset 1`,
     );
@@ -93,7 +63,7 @@ describe("MCP search output: confidence, relevance and status", () => {
 
   it("leaves out the count and explains a low confidence", () => {
     const text = formatSearchResults({
-      ...page([makeResult()], 4200),
+      ...page([makeSearchResult()], 4200),
       confidence: "low",
       reranked: false,
     });
@@ -107,7 +77,7 @@ describe("MCP search output: confidence, relevance and status", () => {
 
   it("leaves out the count and explains confidence none", () => {
     const text = formatSearchResults({
-      ...page([makeResult(), makeResult({ chunkId: "chunk-2" })], 2, 10),
+      ...page([makeSearchResult(), makeSearchResult({ chunkId: "chunk-2" })], 2, 10),
       confidence: "none",
       reranked: true,
     });
@@ -121,7 +91,7 @@ describe("MCP search output: confidence, relevance and status", () => {
     expect(formatSearchResults({ ...page([]), confidence: "none", reranked: false })).toBe(
       "No results found.",
     );
-    expect(formatSearchResults(page([makeResult()], 3)).split("\n")[0]).toBe(
+    expect(formatSearchResults(page([makeSearchResult()], 3)).split("\n")[0]).toBe(
       "Results 1-1 of 3 — next page: offset 1",
     );
   });
@@ -129,11 +99,11 @@ describe("MCP search output: confidence, relevance and status", () => {
   it("shows relevance in place of the score, with the rerank score when present", () => {
     const text = formatSearchResults(
       page([
-        makeResult({ relevance: relevance("high", 0.75, 0.934) }),
-        makeResult({ chunkId: "c2", relevance: relevance("medium", 0.5, null) }),
-        makeResult({ chunkId: "c3", relevance: relevance("low", null, null), avgRating: 3 }),
-        makeResult({ chunkId: "c4", relevance: relevance("high", null, 0.3) }),
-        makeResult({ chunkId: "c5" }),
+        makeSearchResult({ relevance: relevance("high", 0.75, 0.934) }),
+        makeSearchResult({ chunkId: "c2", relevance: relevance("medium", 0.5, null) }),
+        makeSearchResult({ chunkId: "c3", relevance: relevance("low", null, null), avgRating: 3 }),
+        makeSearchResult({ chunkId: "c4", relevance: relevance("high", null, 0.3) }),
+        makeSearchResult({ chunkId: "c5" }),
       ]),
     );
     expect(text).toContain("[1] Doc One · relevance high (terms 75%, rerank 0.93)\n");
@@ -146,10 +116,10 @@ describe("MCP search output: confidence, relevance and status", () => {
   it("shows status and verified date on the metadata line", () => {
     const text = formatSearchResults(
       page([
-        makeResult({ status: "superseded", supersededBy: "doc-9" }),
-        makeResult({ chunkId: "c2", status: "superseded" }),
-        makeResult({ chunkId: "c3", status: "wrong" }),
-        makeResult({ chunkId: "c4", library: "react", verifiedAt: "2026-01-02 03:04:05" }),
+        makeSearchResult({ status: "superseded", supersededBy: "doc-9" }),
+        makeSearchResult({ chunkId: "c2", status: "superseded" }),
+        makeSearchResult({ chunkId: "c3", status: "wrong" }),
+        makeSearchResult({ chunkId: "c4", library: "react", verifiedAt: "2026-01-02 03:04:05" }),
       ]),
     );
     expect(text).toContain("chunkId: chunk-1 · status: superseded by doc-9\n");
@@ -164,7 +134,7 @@ describe("MCP output formatting", () => {
     const text = formatSearchResults(
       page(
         [
-          makeResult({
+          makeSearchResult({
             library: "react",
             version: "18",
             url: "https://example.com",
@@ -179,7 +149,7 @@ describe("MCP output formatting", () => {
             contextBefore: [{ chunkId: "c0", content: "before text", chunkIndex: 0 }],
             contextAfter: [{ chunkId: "c2", content: "after text", chunkIndex: 2 }],
           }),
-          makeResult({ documentId: "doc-2", chunkId: "chunk-2", title: "Second" }),
+          makeSearchResult({ documentId: "doc-2", chunkId: "chunk-2", title: "Second" }),
         ],
         20,
         10,
@@ -204,7 +174,7 @@ describe("MCP output formatting", () => {
   });
 
   it("search header offers the next page when more results exist", () => {
-    expect(formatSearchResults(page([makeResult()], 5))).toMatch(
+    expect(formatSearchResults(page([makeSearchResult()], 5))).toMatch(
       /^Results 1-1 of 5 — next page: offset 1\n/,
     );
   });

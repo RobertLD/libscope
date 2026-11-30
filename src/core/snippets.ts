@@ -3,13 +3,13 @@
  * chunk only when they need it.
  */
 import type Database from "better-sqlite3";
-import { quoteFtsWord } from "./fts-query.js";
+import { prepareChunkMatch, quoteFtsWord } from "./fts-query.js";
 import type { SearchResult } from "./search.js";
 
 /** Length of an excerpt taken from the start of a chunk. */
 export const HEAD_EXCERPT_CHARS = 320;
 /** Length, in keyword-index tokens, of an excerpt around a match (the FTS5 maximum). */
-export const SNIPPET_TOKENS = 64;
+const SNIPPET_TOKENS = 64;
 
 const ELLIPSIS = "…";
 
@@ -30,17 +30,10 @@ function matchExcerpts(
   terms: readonly string[],
 ): Map<string, string> {
   if (chunkIds.length === 0 || terms.length === 0) return new Map();
-  const placeholders = chunkIds.map(() => "?").join(", ");
   try {
-    const rows = db
-      .prepare(
-        `SELECT f.chunk_id AS id,
-                snippet(chunks_fts, 0, '', '', '${ELLIPSIS}', ${SNIPPET_TOKENS}) AS excerpt
-         FROM chunks_fts f
-         WHERE chunks_fts MATCH ?
-           AND f.rowid IN (SELECT rowid FROM chunks WHERE id IN (${placeholders}))`,
-      )
-      .all(terms.map(quoteFtsWord).join(" OR "), ...chunkIds) as Array<{
+    const rows = prepareChunkMatch(db, chunkIds.length, [
+      `snippet(chunks_fts, 0, '', '', '${ELLIPSIS}', ${SNIPPET_TOKENS}) AS excerpt`,
+    ]).all(terms.map(quoteFtsWord).join(" OR "), ...chunkIds) as Array<{
       id: string;
       excerpt: string;
     }>;

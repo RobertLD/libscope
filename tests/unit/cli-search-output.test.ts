@@ -5,6 +5,7 @@ import type { SearchResult } from "../../src/core/search.js";
 import { LocalReranker } from "../../src/providers/reranker.js";
 import { createTestDb } from "../fixtures/test-db.js";
 import { MockEmbeddingProvider } from "../fixtures/mock-provider.js";
+import { makeSearchResult } from "../fixtures/search-results.js";
 import { testConfig } from "./operations/helpers.js";
 
 vi.mock("../../src/core/bootstrap.js", () => ({
@@ -19,36 +20,6 @@ vi.mock("../../src/core/bootstrap.js", () => ({
 
 const { printSearchResults, searchInput } = await import("../../src/cli/commands/search.js");
 const { closeContext, getContext } = await import("../../src/cli/context.js");
-
-function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
-  return {
-    documentId: "doc-1",
-    chunkId: "chunk-1",
-    title: "Doc One",
-    content: "chunk body",
-    contentLength: 10,
-    sourceType: "manual",
-    library: null,
-    version: null,
-    topicId: null,
-    url: null,
-    score: 0.5,
-    avgRating: null,
-    scoreExplanation: { method: "hybrid", rawScore: 0.5, boostFactors: [], details: "" },
-    citation: {
-      title: "Doc One",
-      headingPath: [],
-      page: null,
-      pageEnd: null,
-      source: null,
-      label: "Doc One",
-    },
-    status: "current",
-    supersededBy: null,
-    verifiedAt: null,
-    ...overrides,
-  };
-}
 
 function page(items: SearchResult[], extra: Partial<SearchPage> = {}): SearchPage {
   return { items, total: items.length, limit: 10, offset: 0, ...extra };
@@ -71,7 +42,7 @@ describe("search output", () => {
   it("prints the confidence and each hit's relevance level", () => {
     const relevance = { level: "high", termCoverage: 1, titleCoverage: 0, rerankScore: null };
     printSearchResults(
-      page([makeResult({ relevance: { ...relevance, level: "high" } })], {
+      page([makeSearchResult({ relevance: { ...relevance, level: "high" } })], {
         confidence: "high",
         reranked: false,
       }),
@@ -90,12 +61,12 @@ describe("search output", () => {
       "Confidence: none (No match: the results below are the nearest content and are probably unrelated.)",
     ],
   ] as const)("explains confidence %s", (confidence, line) => {
-    printSearchResults(page([makeResult()], { confidence, reranked: false }));
+    printSearchResults(page([makeSearchResult()], { confidence, reranked: false }));
     expect(lines[1]).toBe(line);
   });
 
   it("prints no confidence line or level for related results", () => {
-    printSearchResults(page([makeResult()]));
+    printSearchResults(page([makeSearchResult()]));
     expect(lines.slice(0, 2)).toEqual(["Results 1-1 of 1:", "\n── Doc One (score 0.50)"]);
   });
 });

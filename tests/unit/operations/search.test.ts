@@ -212,9 +212,9 @@ describe("search operations", () => {
       expect(createOperationContext({ ...base, config: local }).reranker).toBeInstanceOf(
         LocalReranker,
       );
-      expect(createOperationContext({ ...base, config: local, reranker: null }).reranker).toBe(
-        undefined,
-      );
+      expect(
+        createOperationContext({ ...base, config: local, reranker: null }).reranker,
+      ).toBeUndefined();
       const given = fakeReranker(0.5);
       expect(createOperationContext({ ...base, config: local, reranker: given }).reranker).toBe(
         given,

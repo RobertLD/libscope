@@ -19,6 +19,15 @@ import { buildTagFilter } from "./tag-filter.js";
 export const DOCUMENT_STATUSES = ["current", "superseded", "wrong"] as const;
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
+/** "superseded by <id>", "superseded", "wrong" or "current". */
+export function documentStatusLabel(d: {
+  status: DocumentStatus;
+  supersededBy: string | null;
+}): string {
+  if (!d.supersededBy) return d.status;
+  return `${d.status} by ${d.supersededBy}`;
+}
+
 export interface Document {
   id: string;
   sourceType: string;
@@ -375,30 +384,32 @@ export interface MarkDocumentInput {
   verified?: boolean | undefined;
 }
 
+/** `startId` and the documents reached from it by superseded_by pointers, in order. */
+export function supersedeChain(db: Database.Database, startId: string | null): string[] {
+  const next = db.prepare("SELECT superseded_by FROM documents WHERE id = ?");
+  const chain: string[] = [];
+  let current = startId;
+  while (current !== null && !chain.includes(current)) {
+    chain.push(current);
+    const row = next.get(current) as { superseded_by: string | null } | undefined;
+    current = row?.superseded_by ?? null;
+  }
+  return chain;
+}
+
 /** Throw ValidationError when `replacementId` is (directly or through a chain) superseded by `documentId`. */
 function assertNoSupersedeCycle(
   db: Database.Database,
   documentId: string,
   replacementId: string,
 ): void {
-  const next = db.prepare("SELECT superseded_by FROM documents WHERE id = ?");
-  const chain = [documentId, replacementId];
-  const visited = new Set(chain);
-  let current = replacementId;
-  for (;;) {
-    const row = next.get(current) as { superseded_by: string | null } | undefined;
-    const target = row?.superseded_by ?? null;
-    if (target === null) return;
-    if (target === documentId) {
-      throw new ValidationError(
-        `Supersede cycle: ${[...chain, documentId].join(" -> ")}. A document cannot be superseded by one it replaces`,
-      );
-    }
-    if (visited.has(target)) return;
-    visited.add(target);
-    chain.push(target);
-    current = target;
-  }
+  const chain = supersedeChain(db, replacementId);
+  const at = chain.indexOf(documentId);
+  if (at === -1) return;
+  const cycle = [documentId, ...chain.slice(0, at + 1)];
+  throw new ValidationError(
+    `Supersede cycle: ${cycle.join(" -> ")}. A document cannot be superseded by one it replaces`,
+  );
 }
 
 /**

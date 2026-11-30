@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type Database from "better-sqlite3";
 import { createDatabase } from "../../src/db/connection.js";
 import { createVectorTable, runMigrations } from "../../src/db/schema.js";
-import { createTestDb } from "../fixtures/test-db.js";
+import { createTestDb, hasSqliteVec } from "../fixtures/test-db.js";
 import { MockEmbeddingProvider } from "../fixtures/mock-provider.js";
 import { indexDocument } from "../../src/core/indexing.js";
 import { answer } from "../../src/core/rag.js";
@@ -42,18 +42,6 @@ function insertDocument(
     structure.pageStart ?? null,
     structure.pageEnd ?? null,
   );
-}
-
-function hasSqliteVec(): boolean {
-  const db = createDatabase(":memory:");
-  try {
-    db.prepare("SELECT vec_version()").get();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    db.close();
-  }
 }
 
 describe("search result citations", () => {

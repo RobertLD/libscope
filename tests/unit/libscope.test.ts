@@ -171,7 +171,7 @@ describe("LibScope", () => {
     const body = `${"Opening words about nothing in particular. ".repeat(12)}The valve torque is nine. ${"Closing words about other matters entirely. ".repeat(12)}`;
     await addDoc(scope, "Valves", body);
     const full = (await scope.search("valve torque")).items[0]!;
-    expect(full.content.length).toBe(full.contentLength);
+    expect(full.content).toHaveLength(full.contentLength);
     const snippet = (await scope.search({ query: "valve torque", detail: "snippet" })).items[0]!;
     expect(snippet.contentLength).toBe(full.contentLength);
     expect(snippet.content.length).toBeLessThan(full.contentLength);

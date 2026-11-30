@@ -58,6 +58,27 @@ export function addDocumentOptions(cmd: Command, config: DocumentOptionsConfig =
   return cmd;
 }
 
+export interface RankingFlags {
+  anyStatus?: boolean;
+  /** Commander sets this to true unless --no-rerank is given. */
+  rerank?: boolean;
+}
+
+/** Add --any-status and --no-rerank. Map them to operation input with rankingInput(). */
+export function addRankingOptions(cmd: Command): Command {
+  return cmd
+    .option("--any-status", "Ignore document status: include wrong and do not lower superseded")
+    .option("--no-rerank", "Skip the configured reranker (search.reranker)");
+}
+
+/** Operation input for --any-status and --no-rerank (unset flags are left out). */
+export function rankingInput(flags: RankingFlags): Record<string, unknown> {
+  return defined({
+    documentStatus: flags.anyStatus === true ? "any" : undefined,
+    rerank: flags.rerank === false ? false : undefined,
+  });
+}
+
 /** Operation input for the shared document flags (unset flags are left out). */
 export function documentInput(flags: DocumentFlags): Record<string, unknown> {
   return defined({

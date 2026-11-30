@@ -1,6 +1,7 @@
 import type { DocumentParser } from "./index.js";
 import { ValidationError } from "../../errors.js";
 import { parse } from "csv-parse/sync";
+import { markdownTableRow } from "../../utils/markdown.js";
 
 /** Parses CSV files, converting to a Markdown table. */
 export class CsvParser implements DocumentParser {
@@ -18,19 +19,12 @@ export class CsvParser implements DocumentParser {
       const colCount = header.length;
       const rows = records.slice(1);
 
-      // prettier-ignore
-      const escapeCell = (cell: string): string =>
-        cell.replaceAll("\\", String.raw`\\`).replaceAll("|", String.raw`\|`).replaceAll("\n", " ");
-
       const lines: string[] = [];
-      lines.push(
-        "| " + header.map(escapeCell).join(" | ") + " |",
-        "| " + header.map(() => "---").join(" | ") + " |",
-      );
+      lines.push(markdownTableRow(header), markdownTableRow(header.map(() => "---")));
       for (const row of rows) {
         // Normalize row length to match header
         const normalized = Array.from({ length: colCount }, (_, i) => row[i] ?? "");
-        lines.push("| " + normalized.map(escapeCell).join(" | ") + " |");
+        lines.push(markdownTableRow(normalized));
       }
 
       return Promise.resolve(lines.join("\n"));

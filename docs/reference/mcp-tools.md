@@ -82,7 +82,7 @@ Annotations: read-only.
 | `contextChunks`        | integer                                               |          | Neighbouring chunks to include before and after each result. Default: `0`.                                               |
 | `diversity`            | number                                                |          | Query search: MMR reranking, 0 = relevance only (default), 1 = most diverse. No effect when the configured reranker runs |
 | `documentStatus`       | `default` \| `any`                                    |          | default: documents marked wrong are left out and superseded ones rank lower; any: status is ignored                      |
-| `rerank`               | boolean                                               |          | false: skip the configured reranker for this search. Queries with fewer than 3 search terms are never reranked           |
+| `rerank`               | boolean                                               |          | false: skip the configured reranker. Queries with fewer than 3 search terms are never reranked                           |
 | `detail`               | `snippet` \| `full`                                   |          | snippet (default): a short excerpt around the match; full: the whole chunk                                               |
 
 ### ask

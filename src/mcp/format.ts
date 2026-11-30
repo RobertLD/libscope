@@ -5,6 +5,7 @@
 import type { IngestResult } from "../core/ingest.js";
 import type { DocumentLinks } from "../core/links.js";
 import type { DocumentView } from "../core/document-view.js";
+import { documentStatusLabel } from "../core/documents.js";
 import { formatGrepBlocks, grepCounts, type GrepResult } from "../core/grep.js";
 import type { DocumentSummary, ListResult } from "../core/operations/index.js";
 import type { SearchPage } from "../core/operations/search.js";
@@ -173,7 +174,7 @@ function formatDocumentHeader(view: DocumentView): string[] {
 /** "status: superseded by <id>" / "status: superseded" / "status: wrong"; null when current. */
 function statusLabel(d: Pick<DocumentSummary, "status" | "supersededBy">): string | null {
   if (d.status === "current") return null;
-  return `status: ${d.status}${d.supersededBy ? ` by ${d.supersededBy}` : ""}`;
+  return `status: ${documentStatusLabel(d)}`;
 }
 
 /** Output of `get-document`: metadata, then the requested slice of the content. */

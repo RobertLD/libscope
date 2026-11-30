@@ -3,6 +3,7 @@ import type { PDFParse } from "pdf-parse";
 import type { DocumentParser, ParsedDocument } from "./index.js";
 import { ValidationError } from "../../errors.js";
 import { getLogger } from "../../logger.js";
+import { markdownTableRow } from "../../utils/markdown.js";
 
 /** Tables are looked for on at most this many pages, from the first page. */
 export const PDF_TABLE_MAX_PAGES = 200;
@@ -81,16 +82,19 @@ async function resolvePage(
   }
 }
 
-function isHeadingCandidate(line: PageLine, key: string): boolean {
-  return !line.claimed && line.text.length <= HEADING_MAX_LENGTH && headingKey(line.text) === key;
+/** The {@link headingKey} of each line short enough to be a heading. */
+function headingKeys(pages: PageLine[][]): Map<PageLine, string> {
+  const keys = new Map<PageLine, string>();
+  for (const line of pages.flat()) {
+    if (line.text.length <= HEADING_MAX_LENGTH) keys.set(line, headingKey(line.text));
+  }
+  return keys;
 }
 
-/** The lines short enough to be a heading, grouped by {@link headingKey}. */
-function groupLinesByKey(pages: PageLine[][]): Map<string, PageLine[]> {
+/** The lines of `keys`, grouped by their key. */
+function groupLinesByKey(keys: ReadonlyMap<PageLine, string>): Map<string, PageLine[]> {
   const byKey = new Map<string, PageLine[]>();
-  for (const line of pages.flat()) {
-    if (line.text.length > HEADING_MAX_LENGTH) continue;
-    const key = headingKey(line.text);
+  for (const [line, key] of keys) {
     const group = byKey.get(key);
     if (group) {
       group.push(line);
@@ -112,12 +116,16 @@ async function applyOutline(parser: PDFParse, pages: PageLine[][]): Promise<void
   if (entries.length === 0) return;
 
   const resolver = destinationResolver(parser);
+  const entryPages = await Promise.all(
+    entries.map((entry) => resolvePage(resolver, entry.dest, pages.length)),
+  );
   const cursors = new Map<number, number>();
-  const linesByKey = groupLinesByKey(pages);
+  const keys = headingKeys(pages);
+  const linesByKey = groupLinesByKey(keys);
 
-  for (const entry of entries) {
+  for (const [entryIndex, entry] of entries.entries()) {
     const key = headingKey(entry.title);
-    const page = await resolvePage(resolver, entry.dest, pages.length);
+    const page = entryPages[entryIndex];
     let line: PageLine | undefined;
     if (page === undefined) {
       const matches = (linesByKey.get(key) ?? []).filter((candidate) => !candidate.claimed);
@@ -126,7 +134,7 @@ async function applyOutline(parser: PDFParse, pages: PageLine[][]): Promise<void
       const lines = pages[page - 1] ?? [];
       const from = cursors.get(page) ?? 0;
       const index = lines.findIndex(
-        (candidate, i) => i >= from && isHeadingCandidate(candidate, key),
+        (candidate, i) => i >= from && !candidate.claimed && keys.get(candidate) === key,
       );
       if (index !== -1) {
         line = lines[index];
@@ -141,7 +149,7 @@ async function applyOutline(parser: PDFParse, pages: PageLine[][]): Promise<void
 }
 
 function markdownRow(cells: string[]): string {
-  return `| ${cells.map((cell) => collapseWhitespace(cell).replaceAll("|", String.raw`\|`)).join(" | ")} |`;
+  return markdownTableRow(cells.map(collapseWhitespace));
 }
 
 /**

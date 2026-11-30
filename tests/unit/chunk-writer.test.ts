@@ -4,18 +4,7 @@ import { createDatabase } from "../../src/db/connection.js";
 import { runMigrations, createVectorTable } from "../../src/db/schema.js";
 import { createChunkWriter } from "../../src/core/indexing.js";
 import { EmbeddingError } from "../../src/errors.js";
-
-function hasSqliteVec(): boolean {
-  const db = createDatabase(":memory:");
-  try {
-    db.prepare("SELECT vec_version()").get();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    db.close();
-  }
-}
+import { hasSqliteVec } from "../fixtures/test-db.js";
 
 describe.skipIf(!hasSqliteVec())("createChunkWriter (sqlite-vec)", () => {
   let db: Database.Database | undefined;

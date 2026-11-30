@@ -7,7 +7,15 @@ import type { AnswerResult } from "../../core/rag.js";
 import { SEARCH_DETAILS, type SearchResult } from "../../core/search.js";
 import { ValidationError } from "../../errors.js";
 import { startInteractiveSearch } from "../repl.js";
-import { addDocumentOptions, defined, documentInput, type DocumentFlags } from "../options.js";
+import {
+  addDocumentOptions,
+  addRankingOptions,
+  defined,
+  documentInput,
+  rankingInput,
+  type DocumentFlags,
+  type RankingFlags,
+} from "../options.js";
 import { isJsonOutput, libraryLabel, preview, run } from "../run.js";
 
 /** One search hit: title, relevance level, score, IDs, metadata, citation and a content preview. */
@@ -33,7 +41,8 @@ export function printSearchResults(result: SearchPage): void {
   console.log(`Results ${first}-${last} of ${result.total}:`);
   if (result.confidence !== undefined) {
     const note = confidenceNote(result.confidence);
-    console.log(`Confidence: ${result.confidence}${note ? ` (${note})` : ""}`);
+    const suffix = note ? ` (${note})` : "";
+    console.log(`Confidence: ${result.confidence}${suffix}`);
   }
   result.items.forEach(printSearchItem);
 }
@@ -57,15 +66,12 @@ function printAnswer(result: AnswerResult): void {
   }
 }
 
-interface SearchFlags extends DocumentFlags {
+interface SearchFlags extends DocumentFlags, RankingFlags {
   related?: string;
   offset?: number;
   minRating?: number;
   maxPerDoc?: number;
   context?: number;
-  anyStatus?: boolean;
-  /** Commander sets this to true unless --no-rerank is given. */
-  rerank?: boolean;
   detail?: string;
 }
 
@@ -81,8 +87,7 @@ export function searchInput(
     minRating: flags.minRating,
     maxChunksPerDocument: flags.maxPerDoc,
     contextChunks: flags.context,
-    documentStatus: flags.anyStatus === true ? "any" : undefined,
-    rerank: flags.rerank === false ? false : undefined,
+    ...rankingInput(flags),
     detail: flags.detail,
   });
 }
@@ -108,9 +113,8 @@ export function register(program: Command): void {
     .option("--offset <n>", "Results to skip (paging)", Number)
     .option("--min-rating <n>", "Only documents rated at least this (1-5)", Number)
     .option("--max-per-doc <n>", "At most this many chunks per document", Number)
-    .option("--context <n>", "Neighbouring chunks to show around each result (0-2)", Number)
-    .option("--any-status", "Ignore document status: include wrong and do not lower superseded")
-    .option("--no-rerank", "Skip the configured reranker (search.reranker) for this search")
+    .option("--context <n>", "Neighbouring chunks to show around each result (0-2)", Number);
+  addRankingOptions(search)
     .addOption(
       new Option(
         "--detail <detail>",
