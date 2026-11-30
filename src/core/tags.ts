@@ -4,7 +4,7 @@ import { z } from "zod";
 import { DocumentNotFoundError, ValidationError } from "../errors.js";
 import { validateRow, validateRows } from "../db/validate.js";
 import { createChildLogger } from "../logger.js";
-import { rowToDocument, type Document } from "./documents.js";
+import { DOCUMENT_STATUSES, rowToDocument, type Document } from "./documents.js";
 import { STOPWORDS } from "./stopwords.js";
 
 const TagRowSchema = z.object({
@@ -40,6 +40,9 @@ const DocumentRowSchema = z.object({
   submitted_by: z.string(),
   created_at: z.string(),
   updated_at: z.string(),
+  status: z.enum(DOCUMENT_STATUSES),
+  superseded_by: z.string().nullable(),
+  verified_at: z.string().nullable(),
 });
 
 const NameRowSchema = z.object({ name: z.string() });
@@ -246,7 +249,7 @@ export function getDocumentsByTag(
   const sql = `
     SELECT d.id, d.source_type, d.library, d.version, d.topic_id,
            d.title, d.content, d.url, d.content_hash, d.submitted_by,
-           d.created_at, d.updated_at
+           d.created_at, d.updated_at, d.status, d.superseded_by, d.verified_at
     FROM documents d
     JOIN document_tags dt ON dt.document_id = d.id
     JOIN tags t ON t.id = dt.tag_id

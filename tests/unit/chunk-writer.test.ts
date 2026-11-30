@@ -37,7 +37,7 @@ describe.skipIf(!hasSqliteVec())("createChunkWriter (sqlite-vec)", () => {
 
   it("stores chunks whose vectors match the index size", () => {
     db = openIndexedDb();
-    createChunkWriter(db).insertChunks("doc-1", ["a"], [[0.1, 0.2, 0.3, 0.4]]);
+    createChunkWriter(db).insertChunks("doc-1", [{ content: "a" }], [[0.1, 0.2, 0.3, 0.4]]);
     const row = db.prepare("SELECT COUNT(*) AS n FROM chunk_embeddings").get() as { n: number };
     expect(row.n).toBe(1);
   });
@@ -47,7 +47,7 @@ describe.skipIf(!hasSqliteVec())("createChunkWriter (sqlite-vec)", () => {
     const writer = createChunkWriter(db);
     let error: unknown;
     try {
-      writer.insertChunks("doc-1", ["a"], [[0.1, 0.2, 0.3]]);
+      writer.insertChunks("doc-1", [{ content: "a" }], [[0.1, 0.2, 0.3]]);
     } catch (err) {
       error = err;
     }

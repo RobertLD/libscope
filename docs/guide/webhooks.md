@@ -62,6 +62,7 @@ The `data` object depends on the event:
 | Event                                  | `data` fields                                 |
 | -------------------------------------- | --------------------------------------------- |
 | `document.created`, `document.updated` | `documentId`, `title`, `library`?, `version`? |
+| `document.updated` from a mark         | also `status`, `supersededBy`, `verifiedAt`   |
 | `document.deleted`                     | `documentId`                                  |
 | `document.rated`                       | `documentId`, `rating`, `feedback`?           |
 | `search.executed`                      | `query`, `resultCount`, `topicId`?            |

@@ -80,7 +80,7 @@ If you're using [workspaces](/guide/configuration#workspaces), pass the workspac
 
 ## Admin Tools
 
-The server starts with 11 core tools. To also give the assistant `sync`, `install-pack`, `list-packs` and `reindex-documents`, enable the `admin` toolset with the `mcp.toolsets` config key:
+The server starts with 13 core tools. To also give the assistant `sync`, `install-pack`, `list-packs` and `reindex-documents`, enable the `admin` toolset with the `mcp.toolsets` config key:
 
 ```bash
 libscope config set mcp.toolsets admin
@@ -106,13 +106,15 @@ See the [MCP Tools Reference](/reference/mcp-tools) for all parameters.
 
 **Core tools**
 
-- **`search`**: search by meaning and keywords, or find content related to a document or chunk (`relatedTo`). Filters: topic, library, version, source type, tags, minimum rating.
+- **`search`**: search by meaning and keywords, or find content related to a document or chunk (`relatedTo`). Filters: topic, library, version, source type, tags, minimum rating. Results are short excerpts; `detail: "full"` returns whole chunks.
 - **`ask`**: answer a question from the knowledge base. By default (`llm.provider: auto`) the server returns the retrieved context and your assistant writes the answer. Registered only when an answer is possible.
 - **`get-document`**: read a document with its tags, links and ratings. Long content is paged.
+- **`grep-document`**: the lines of one document that match a literal text or a regular expression, with line numbers and context lines.
 - **`list-documents`**: list documents with filters, `offset` and a total count.
 - **`overview`**: document, chunk and topic counts, topics, installed packs, the embedding model of the index, and health.
 - **`submit-document`**: add inline content, a web page, a site crawl (`spider: true`) or a public repository URL.
 - **`update-document`**: change the title, content, metadata or tags.
+- **`mark-document`**: mark a document verified, superseded (optionally by another document) or wrong. See [Document Lifecycle](/guide/document-lifecycle).
 - **`delete-document`**: delete a document.
 - **`rate-document`**: rate a document 1-5, with optional feedback or a correction.
 - **`link-documents`**: create (`action: "create"`) or delete (`action: "delete"`) a link between documents.

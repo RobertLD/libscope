@@ -72,7 +72,7 @@ describe("libscope/mcp entry points", () => {
       expect(mocks.initLogger).toHaveBeenCalledWith("silent", { destination: "stderr" });
       expect(mocks.transports).toHaveLength(1);
       expect(mocks.bootstrap).not.toHaveBeenCalled();
-      expect(mcp.tools).toHaveLength(11);
+      expect(mcp.tools).toHaveLength(13);
       expect(process.listenerCount("SIGINT")).toBe(before.SIGINT.length + 1);
     } finally {
       for (const signal of ["SIGINT", "SIGTERM"] as const) {

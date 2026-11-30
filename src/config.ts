@@ -21,6 +21,7 @@ import {
   type LLM_PROVIDERS,
   type LOG_LEVELS,
   type MCP_TOOLSET_SETTINGS,
+  type RERANKERS,
 } from "./config-schema.js";
 
 export {
@@ -70,6 +71,12 @@ export interface LibScopeConfig {
   };
   logging: {
     level: (typeof LOG_LEVELS)[number];
+  };
+  search?: {
+    /** Unset means "none". */
+    reranker?: (typeof RERANKERS)[number] | undefined;
+    /** How many top results the reranker scores. Unset: 20. */
+    rerankTopN?: number | undefined;
   };
   mcp?: {
     /** Optional MCP toolsets to enable. Unset: none (core tools only). */

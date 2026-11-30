@@ -35,10 +35,12 @@ const CORE_TOOLS = [
   "search",
   "ask",
   "get-document",
+  "grep-document",
   "list-documents",
   "overview",
   "submit-document",
   "update-document",
+  "mark-document",
   "delete-document",
   "rate-document",
   "link-documents",
@@ -169,13 +171,20 @@ describe("MCP server: tool list", () => {
     vi.unstubAllEnvs();
   });
 
-  it("registers the 11 core tools with annotations", async () => {
+  it("registers the 13 core tools with annotations", async () => {
     const { client, close } = await connect(t);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(CORE_TOOLS);
 
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    for (const name of ["search", "ask", "get-document", "list-documents", "overview"]) {
+    for (const name of [
+      "search",
+      "ask",
+      "get-document",
+      "grep-document",
+      "list-documents",
+      "overview",
+    ]) {
       expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(true);
     }
     expect(byName.get("delete-document")?.annotations).toMatchObject({
@@ -185,6 +194,11 @@ describe("MCP server: tool list", () => {
     expect(byName.get("update-document")?.annotations).toMatchObject({
       destructiveHint: false,
       idempotentHint: true,
+    });
+    expect(byName.get("mark-document")?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
     });
     expect(byName.get("submit-document")?.annotations).toMatchObject({
       readOnlyHint: false,
@@ -218,9 +232,26 @@ describe("MCP server: tool list", () => {
       expect(submit).not.toContain(local);
     }
     expect(Object.keys(props("update-document"))).toContain("tags");
+    expect(Object.keys(props("mark-document")).sort()).toEqual([
+      "documentId",
+      "status",
+      "supersededBy",
+      "verified",
+    ]);
+    expect(props("mark-document")["status"]?.enum).toEqual(["current", "superseded", "wrong"]);
+    expect(props("list-documents")["status"]?.enum).toEqual(["current", "superseded", "wrong"]);
     expect(Object.keys(props("get-document"))).toEqual(
       expect.arrayContaining(["documentId", "offset", "maxLength"]),
     );
+    expect(Object.keys(props("grep-document")).sort()).toEqual([
+      "context",
+      "documentId",
+      "ignoreCase",
+      "maxMatches",
+      "pattern",
+      "regex",
+    ]);
+    expect(props("search")["detail"]?.enum).toEqual(["snippet", "full"]);
     expect(props("link-documents")["action"]?.enum).toEqual(["create", "delete"]);
     expect(Object.keys(props("link-documents"))).toEqual(
       expect.arrayContaining(["documentId", "targetDocumentId", "linkType", "linkId"]),
@@ -266,7 +297,7 @@ describe("MCP server: tool list", () => {
     const { client, close } = await connect(noLlm);
     const names = (await client.listTools()).tools.map((tool) => tool.name);
     expect(names).not.toContain("ask");
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(12);
     expect(client.getInstructions()).not.toContain("ask {question}");
     await close();
   });
@@ -295,6 +326,28 @@ describe("MCP server: tool list", () => {
     expect(instructions).toContain("without calling an LLM");
     expect(instructions).toContain("Admin tools");
     await close();
+  });
+
+  it("buildInstructions explains excerpts and grep-document", () => {
+    const text = buildInstructions({ ask: false, passthrough: false, admin: false });
+    expect(text).toContain('Pass detail: "full" for whole chunks');
+    expect(text).toContain("grep-document {documentId, pattern}");
+    expect(text).toContain("regex: true");
+  });
+
+  it("buildInstructions explains mark-document", () => {
+    const text = buildInstructions({ ask: false, passthrough: false, admin: false });
+    expect(text).toContain("- mark-document {documentId}");
+    expect(text).toContain("supersededBy");
+  });
+
+  it("buildInstructions explains confidence and document status in search results", () => {
+    const text = buildInstructions({ ask: false, passthrough: false, admin: false });
+    expect(text).toContain("confidence of the page");
+    expect(text).toContain("low: unverified");
+    expect(text).toContain("none is reported only when a reranker is configured");
+    expect(text).toContain("status: superseded by <documentId>");
+    expect(text).toContain("documentStatus: any");
   });
 
   it("buildInstructions leaves out ask and admin when unavailable", () => {
@@ -382,6 +435,47 @@ describe("MCP server: tool calls", () => {
     expect(await callError(client, "get-document", {})).toMatch(/documentId/);
   });
 
+  it("grep-document: literal and regex matches with line numbers; rejects bad patterns", async () => {
+    const id = await submit(
+      "Error codes",
+      ["# Error codes", "", "E100 disk full", "E200 Disk offline", "", "See the manual."].join(
+        "\n",
+      ),
+    );
+    const literal = await callOk(client, "grep-document", { documentId: id, pattern: "disk" });
+    expect(literal).toBe(
+      `Error codes · documentId: ${id} · 1 of 1 matching lines · 6 lines\n` +
+        "1- # Error codes\n2- \n3: E100 disk full\n4- E200 Disk offline\n5- ",
+    );
+
+    const regex = await callOk(client, "grep-document", {
+      documentId: id,
+      pattern: String.raw`^E\d+ disk`,
+      regex: true,
+      ignoreCase: true,
+      context: 0,
+      maxMatches: 1,
+    });
+    expect(regex).toBe(
+      `Error codes · documentId: ${id} · 1 of 2 matching lines · 6 lines\n3: E100 disk full`,
+    );
+
+    const none = await callOk(client, "grep-document", { documentId: id, pattern: "E999" });
+    expect(none).toContain("0 of 0 matching lines");
+    expect(none.endsWith("No matching lines.")).toBe(true);
+
+    expect(
+      await callError(client, "grep-document", { documentId: id, pattern: "(", regex: true }),
+    ).toContain("Invalid regular expression");
+    expect(
+      await callError(client, "grep-document", { documentId: "missing", pattern: "a" }),
+    ).toContain("missing");
+    expect(await callError(client, "grep-document", { documentId: id })).toMatch(/pattern/);
+    expect(
+      await callError(client, "grep-document", { documentId: id, pattern: "a", context: 11 }),
+    ).toMatch(/context/);
+  });
+
   it("list-documents: pages with offset and total", async () => {
     const a = await submit("Doc A", "Content A");
     await submit("Doc B", "Content B");
@@ -447,6 +541,45 @@ describe("MCP server: tool calls", () => {
     );
     expect(
       await callError(client, "update-document", { documentId: "missing", title: "x" }),
+    ).toContain("missing");
+  });
+
+  it("mark-document: sets status, replacement and verified; rejects empty and invalid marks", async () => {
+    const old = await submit("Old guide", "Old guide content");
+    const replacement = await submit("New guide", "New guide content");
+    const text = await callOk(client, "mark-document", {
+      documentId: old,
+      supersededBy: replacement,
+      verified: true,
+    });
+    expect(text.startsWith("Marked.\n# Old guide\n")).toBe(true);
+    expect(text).toContain(`status: superseded by ${replacement}`);
+    expect(text).toMatch(/\nverified: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\n/);
+    expect(await callOk(client, "get-document", { documentId: old })).toContain(
+      `status: superseded by ${replacement}`,
+    );
+    expect(await callOk(client, "list-documents", { status: "superseded" })).toContain(
+      `(documentId: ${old}) manual · status: superseded by ${replacement}`,
+    );
+
+    const wrong = await callOk(client, "mark-document", { documentId: old, status: "wrong" });
+    expect(wrong).toContain("status: wrong\n");
+    const current = await callOk(client, "mark-document", {
+      documentId: old,
+      status: "current",
+      verified: false,
+    });
+    expect(current).not.toContain("status:");
+    expect(current).not.toContain("verified:");
+
+    expect(await callError(client, "mark-document", { documentId: old })).toContain(
+      "Nothing to mark",
+    );
+    expect(
+      await callError(client, "mark-document", { documentId: old, supersededBy: old }),
+    ).toContain("cannot supersede itself");
+    expect(
+      await callError(client, "mark-document", { documentId: "missing", status: "wrong" }),
     ).toContain("missing");
   });
 

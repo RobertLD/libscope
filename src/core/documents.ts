@@ -6,14 +6,18 @@ import {
   createChunkWriter,
   embedChunks,
   embeddingMetaChanged,
-  splitIntoChunks,
+  splitIntoChunkInputs,
   storeDocumentLinks,
   type EmbeddingMeta,
 } from "./indexing.js";
 import { getLogger } from "../logger.js";
 import { saveVersion } from "./versioning.js";
 import { emitEvent } from "./events.js";
-import { buildTagFilter } from "./search.js";
+import { buildTagFilter } from "./tag-filter.js";
+
+/** Lifecycle status of a document. */
+export const DOCUMENT_STATUSES = ["current", "superseded", "wrong"] as const;
+export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
 export interface Document {
   id: string;
@@ -28,11 +32,16 @@ export interface Document {
   submittedBy: string;
   createdAt: string;
   updatedAt: string;
+  status: DocumentStatus;
+  /** ID of the document that replaces this one (only when status is superseded). */
+  supersededBy: string | null;
+  /** When the content was last checked ("YYYY-MM-DD HH:MM:SS", UTC), or null. */
+  verifiedAt: string | null;
 }
 
 /** Column list matching {@link DocumentRow}, for `SELECT ... FROM documents`. */
 export const DOC_COLUMNS =
-  "id, source_type, library, version, topic_id, title, content, url, content_hash, submitted_by, created_at, updated_at";
+  "id, source_type, library, version, topic_id, title, content, url, content_hash, submitted_by, created_at, updated_at, status, superseded_by, verified_at";
 
 /** Raw `documents` row as returned by a `SELECT ${DOC_COLUMNS}` query. */
 export interface DocumentRow {
@@ -48,6 +57,9 @@ export interface DocumentRow {
   submitted_by: string;
   created_at: string;
   updated_at: string;
+  status: DocumentStatus;
+  superseded_by: string | null;
+  verified_at: string | null;
 }
 
 /** Map a raw `documents` row to a {@link Document}. */
@@ -65,6 +77,9 @@ export function rowToDocument(row: DocumentRow): Document {
     submittedBy: row.submitted_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    status: row.status,
+    supersededBy: row.superseded_by,
+    verifiedAt: row.verified_at,
   };
 }
 
@@ -133,6 +148,7 @@ export interface DocumentFilters {
   tags?: string[] | undefined;
   dateFrom?: string | undefined;
   dateTo?: string | undefined;
+  status?: DocumentStatus | undefined;
 }
 
 export interface ListDocumentsOptions extends DocumentFilters {
@@ -155,6 +171,7 @@ function documentFilterSql(filters: DocumentFilters | undefined): {
     ["d.source_type = ?", filters?.sourceType],
     ["d.created_at >= ?", filters?.dateFrom],
     ["d.created_at <= ?", filters?.dateTo],
+    ["d.status = ?", filters?.status],
   ];
   for (const [clause, value] of equals) {
     if (value) {
@@ -192,6 +209,14 @@ export function countDocuments(db: Database.Database, filters?: DocumentFilters)
     n: number;
   };
   return row.n;
+}
+
+/**
+ * A time in SQLite's `datetime('now')` format ("YYYY-MM-DD HH:MM:SS", UTC). Built from a JS
+ * Date, not in SQL, so that tests can control it with fake timers.
+ */
+export function sqliteTimestamp(date: Date = new Date()): string {
+  return date.toISOString().replace("T", " ").slice(0, 19);
 }
 
 export interface UpdateDocumentInput {
@@ -241,17 +266,19 @@ export async function updateDocument(
     ? createHash("sha256").update(newContent).digest("hex")
     : existing.contentHash;
 
-  // Use JS Date so test fake-timers (vi.setSystemTime) can control the timestamp.
-  // SQLite's datetime('now') uses the OS clock and cannot be mocked in unit tests.
-  const updatedAt = new Date().toISOString().replace("T", " ").slice(0, 19);
+  const updatedAt = sqliteTimestamp();
 
   const newMeta = { title: newTitle, library: newLibrary, version: newVersion };
 
   if (contentChanged) {
     log.info({ docId: documentId }, "Content changed, re-chunking and re-indexing embeddings");
 
-    const chunks = splitIntoChunks(newContent);
-    const embeddings = await embedChunks(provider, chunks, newMeta);
+    const chunks = splitIntoChunkInputs(newContent);
+    const embeddings = await embedChunks(
+      provider,
+      chunks.map((c) => c.content),
+      newMeta,
+    );
     const writer = createChunkWriter(db);
 
     const transaction = db.transaction(() => {
@@ -267,7 +294,7 @@ export async function updateDocument(
       db.prepare("DELETE FROM chunks WHERE document_id = ?").run(documentId);
 
       db.prepare(
-        `UPDATE documents SET title = ?, content = ?, library = ?, version = ?, url = ?, topic_id = ?, content_hash = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE documents SET title = ?, content = ?, library = ?, version = ?, url = ?, topic_id = ?, content_hash = ?, updated_at = ?, verified_at = NULL WHERE id = ?`,
       ).run(
         newTitle,
         newContent,
@@ -338,4 +365,94 @@ async function embedExistingChunks(
       rows.forEach((row, i) => writer.replaceEmbedding(row.id, embeddings[i] ?? []));
     },
   };
+}
+
+export interface MarkDocumentInput {
+  status?: DocumentStatus | undefined;
+  /** Replacement document ID; implies status superseded. null clears the pointer. */
+  supersededBy?: string | null | undefined;
+  /** true: record now as the time the content was checked; false: clear it. */
+  verified?: boolean | undefined;
+}
+
+/** Throw ValidationError when `replacementId` is (directly or through a chain) superseded by `documentId`. */
+function assertNoSupersedeCycle(
+  db: Database.Database,
+  documentId: string,
+  replacementId: string,
+): void {
+  const next = db.prepare("SELECT superseded_by FROM documents WHERE id = ?");
+  const chain = [documentId, replacementId];
+  const visited = new Set(chain);
+  let current = replacementId;
+  for (;;) {
+    const row = next.get(current) as { superseded_by: string | null } | undefined;
+    const target = row?.superseded_by ?? null;
+    if (target === null) return;
+    if (target === documentId) {
+      throw new ValidationError(
+        `Supersede cycle: ${[...chain, documentId].join(" -> ")}. A document cannot be superseded by one it replaces`,
+      );
+    }
+    if (visited.has(target)) return;
+    visited.add(target);
+    chain.push(target);
+    current = target;
+  }
+}
+
+/**
+ * Set a document's lifecycle: status, replacement document and verified time. The content
+ * is not changed, so `updated_at` stays and no version is saved.
+ */
+export function markDocument(
+  db: Database.Database,
+  documentId: string,
+  input: MarkDocumentInput,
+): Document {
+  const existing = getDocument(db, documentId);
+  if (
+    input.status === undefined &&
+    input.supersededBy === undefined &&
+    input.verified === undefined
+  ) {
+    throw new ValidationError("Nothing to mark: give status, supersededBy or verified");
+  }
+
+  const replacementId = typeof input.supersededBy === "string" ? input.supersededBy : undefined;
+  const status = input.status ?? (replacementId === undefined ? existing.status : "superseded");
+  if (replacementId !== undefined) {
+    if (status !== "superseded") {
+      throw new ValidationError("supersededBy can only be set with status superseded");
+    }
+    if (replacementId === documentId) {
+      throw new ValidationError("A document cannot supersede itself");
+    }
+    assertDocumentExists(db, replacementId);
+    assertNoSupersedeCycle(db, documentId, replacementId);
+  }
+
+  let supersededBy: string | null = null;
+  if (status === "superseded") {
+    supersededBy = input.supersededBy === undefined ? existing.supersededBy : input.supersededBy;
+  }
+  let verifiedAt = existing.verifiedAt;
+  if (input.verified !== undefined) {
+    verifiedAt = input.verified ? sqliteTimestamp() : null;
+  }
+
+  db.prepare(
+    "UPDATE documents SET status = ?, superseded_by = ?, verified_at = ? WHERE id = ?",
+  ).run(status, supersededBy, verifiedAt, documentId);
+
+  emitEvent(db, "document.updated", {
+    documentId,
+    title: existing.title,
+    library: existing.library,
+    version: existing.version,
+    status,
+    supersededBy,
+    verifiedAt,
+  });
+  return getDocument(db, documentId);
 }

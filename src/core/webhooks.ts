@@ -65,6 +65,7 @@ export interface Webhook {
  * The `data` field shape varies by event type:
  *  - "document.created" / "document.updated":
  *      { documentId: string; title: string; library?: string; version?: string }
+ *      ("document.updated" from mark-document also carries status, supersededBy, verifiedAt)
  *  - "document.deleted":
  *      { documentId: string }
  *  - "document.rated":

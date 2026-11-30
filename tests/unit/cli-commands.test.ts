@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { Command } from "commander";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Operation } from "../../src/core/operations/index.js";
@@ -143,6 +143,12 @@ const SINGLE: Array<[string[], string, Record<string, unknown>]> = [
   ],
   [["search", "--related", "doc-1", "-n", "4"], "search", { relatedTo: "doc-1", limit: 4 }],
   [
+    ["search", "q", "--any-status", "--no-rerank"],
+    "search",
+    { query: "q", documentStatus: "any", rerank: false },
+  ],
+  [["search", "q", "--detail", "snippet"], "search", { query: "q", detail: "snippet" }],
+  [
     ["ask", "why?", "-n", "7", "--library", "lib", "--model", "m"],
     "ask",
     { question: "why?", topK: 7, library: "lib" },
@@ -151,6 +157,56 @@ const SINGLE: Array<[string[], string, Record<string, unknown>]> = [
     ["docs", "list", "--library", "lib", "-n", "5", "--offset", "10"],
     "list-documents",
     { library: "lib", limit: 5, offset: 10 },
+  ],
+  [["docs", "list", "--status", "superseded"], "list-documents", { status: "superseded" }],
+  [
+    ["docs", "mark", "d1", "--superseded-by", "d2", "--verified"],
+    "mark-document",
+    { documentId: "d1", supersededBy: "d2", verified: true },
+  ],
+  [
+    ["docs", "mark", "d1", "--status", "wrong", "--unverified"],
+    "mark-document",
+    { documentId: "d1", status: "wrong", verified: false },
+  ],
+  [
+    ["docs", "mark", "d1", "--no-superseded-by"],
+    "mark-document",
+    { documentId: "d1", supersededBy: null },
+  ],
+  [
+    ["docs", "mark", "d1", "--status", "current"],
+    "mark-document",
+    { documentId: "d1", status: "current" },
+  ],
+  [["docs", "grep", "d1", "E100"], "grep-document", { documentId: "d1", pattern: "E100" }],
+  [
+    ["docs", "grep", "d1", "E\\d+", "-E", "-i", "-C", "0", "-m", "5"],
+    "grep-document",
+    {
+      documentId: "d1",
+      pattern: "E\\d+",
+      regex: true,
+      ignoreCase: true,
+      context: 0,
+      maxMatches: 5,
+    },
+  ],
+  [
+    [
+      "docs",
+      "grep",
+      "d1",
+      "a b",
+      "--regex",
+      "--ignore-case",
+      "--context",
+      "3",
+      "--max-matches",
+      "9",
+    ],
+    "grep-document",
+    { pattern: "a b", regex: true, ignoreCase: true, context: 3, maxMatches: 9 },
   ],
   [
     ["docs", "show", "d1", "--offset", "10", "--max-length", "100"],
@@ -327,12 +383,195 @@ describe("CLI command -> operation contract", () => {
     expect(input).toEqual({ query: "q" });
   });
 
+  describe("eval", () => {
+    const QUERIES = [
+      { query: "how do I reset the device", expected: ["Troubleshooting"] },
+      { query: "battery life", expected: ["doc-2", "https://example.com/specs"] },
+    ];
+
+    function queryFile(name: string, content: string): string {
+      const file = join(home, name);
+      writeFileSync(file, content);
+      return file;
+    }
+
+    it("reads a file that holds an array of queries", async () => {
+      const file = queryFile("array.json", JSON.stringify(QUERIES));
+      const calls = await invoke(["eval", file]);
+      expect(calls).toEqual([["evaluate-search", { queries: QUERIES }]]);
+    });
+
+    it("reads a file that holds an object with queries, and maps the flags", async () => {
+      const file = queryFile("object.json", JSON.stringify({ queries: QUERIES }));
+      const calls = await invoke(["eval", file, "-k", "10", "--no-rerank", "--any-status"]);
+      expect(calls).toEqual([
+        ["evaluate-search", { queries: QUERIES, k: 10, rerank: false, documentStatus: "any" }],
+      ]);
+    });
+
+    it.each([
+      ["a missing file", undefined, "Cannot read the query file"],
+      ["invalid JSON", "[{ not json", "Cannot read the query file"],
+      ["an object without queries", '{ "items": [] }', "must hold a JSON array of queries"],
+      ["a JSON value that is not a list", "null", "must hold a JSON array of queries"],
+      ["queries that are not a list", '{ "queries": "all" }', "must hold a JSON array of queries"],
+    ])("rejects %s and names the file", async (_what, content, message) => {
+      const file =
+        content === undefined ? join(home, "missing.json") : queryFile("bad.json", content);
+      vi.mocked(runOperation).mockClear();
+      await main(["node", "libscope", "eval", file]);
+      expect(process.exitCode).toBe(1);
+      const output = stderrWrite.mock.calls.join("");
+      expect(output).toContain(message);
+      expect(output).toContain(file);
+      expect(runOperation).not.toHaveBeenCalled();
+    });
+
+    it("prints one line per query and a summary", async () => {
+      const file = queryFile("array.json", JSON.stringify(QUERIES));
+      const result = {
+        expected: [],
+        found: [],
+        firstRelevantRank: null,
+        reranked: false,
+        results: [],
+      };
+      vi.mocked(runOperation).mockResolvedValueOnce({
+        k: 5,
+        queryCount: 2,
+        recall: 0.75,
+        mrr: 0.5,
+        rerankedQueries: 1,
+        embedding: { provider: "local", model: "example-model" },
+        queries: [
+          {
+            ...result,
+            query: "how do I reset the device",
+            unresolved: [],
+            recall: 1,
+            reciprocalRank: 1,
+            confidence: "high",
+            reranked: true,
+          },
+          {
+            ...result,
+            query: "battery life",
+            unresolved: ["doc-2", "Specs"],
+            recall: 0.5,
+            reciprocalRank: 0,
+            confidence: "low",
+          },
+        ],
+      });
+      const log = vi.mocked(console.log);
+      await main(["node", "libscope", "eval", file]);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(log.mock.calls.map(([line]) => String(line))).toEqual([
+        "recall 1.00  rr 1.00  high    how do I reset the device",
+        "recall 0.50  rr 0.00  low     battery life  (no such document: doc-2, Specs)",
+        "\nrecall@5 0.750 | MRR 0.500 | 2 queries | embedding local/example-model | " +
+          "reranked 1 of 2 queries",
+      ]);
+    });
+  });
+
   it("adds each source with its own operation call", async () => {
     const calls = await invoke(["add", "a.md", "b.md", "--library", "lib"]);
     expect(calls.map(([name, input]) => [name, (input as { source: string }).source])).toEqual([
       ["add", "a.md"],
       ["add", "b.md"],
     ]);
+  });
+
+  it("docs mark rejects --verified together with --unverified", async () => {
+    vi.mocked(runOperation).mockClear();
+    await main(["node", "libscope", "docs", "mark", "d1", "--verified", "--unverified"]);
+    expect(process.exitCode).toBe(1);
+    expect(stderrWrite.mock.calls.join("")).toContain("Give --verified or --unverified, not both");
+    expect(runOperation).not.toHaveBeenCalled();
+  });
+
+  it("docs mark without a flag names the flags to give", async () => {
+    vi.mocked(runOperation).mockClear();
+    await main(["node", "libscope", "docs", "mark", "d1"]);
+    expect(process.exitCode).toBe(1);
+    expect(stderrWrite.mock.calls.join("")).toContain(
+      "Nothing to mark: give --status, --superseded-by, --no-superseded-by, --verified or --unverified",
+    );
+    expect(runOperation).not.toHaveBeenCalled();
+  });
+
+  it("docs mark and docs list print the status", async () => {
+    const document = {
+      documentId: "d1",
+      title: "Old guide",
+      sourceType: "manual",
+      library: null,
+      url: null,
+      updatedAt: "2030-01-01 00:00:00",
+      status: "superseded",
+      supersededBy: "d2",
+      verifiedAt: "2030-01-02 03:04:05",
+    };
+    const log = vi.mocked(console.log);
+    vi.mocked(runOperation).mockResolvedValueOnce({ document });
+    await main(["node", "libscope", "docs", "mark", "d1", "--superseded-by", "d2", "--verified"]);
+    expect(log.mock.calls.flat().join("\n")).toContain(
+      '✓ Marked "Old guide" (d1): superseded by d2, verified 2030-01-02 03:04:05',
+    );
+
+    log.mockClear();
+    const current = { ...document, documentId: "d3", status: "current", supersededBy: null };
+    const wrong = { ...current, documentId: "d4", status: "wrong", verifiedAt: null };
+    vi.mocked(runOperation).mockResolvedValueOnce({
+      items: [document, current, wrong],
+      total: 3,
+      limit: 50,
+      offset: 0,
+    });
+    await main(["node", "libscope", "docs", "list"]);
+    const lines = log.mock.calls.flat().join("\n");
+    expect(lines).toContain("manual | superseded by d2 | updated 2030-01-01 00:00:00");
+    expect(lines).toContain("manual | wrong | updated 2030-01-01 00:00:00");
+    expect(lines).toContain("manual | updated 2030-01-01 00:00:00");
+
+    log.mockClear();
+    vi.mocked(runOperation).mockResolvedValueOnce({
+      document: { ...wrong, submittedBy: "manual", createdAt: "c", topicId: null, version: null },
+      content: "body",
+      contentLength: 4,
+      offset: 0,
+      nextOffset: null,
+      tags: [],
+      links: { outgoing: [], incoming: [] },
+      ratings: { totalRatings: 0, averageRating: 0, corrections: 0 },
+    });
+    await main(["node", "libscope", "docs", "show", "d4"]);
+    const shown = log.mock.calls.flat().join("\n");
+    expect(shown).toContain("Status:    wrong");
+    expect(shown).not.toContain("Verified:");
+
+    log.mockClear();
+    vi.mocked(runOperation).mockResolvedValueOnce({
+      document: {
+        ...document,
+        submittedBy: "manual",
+        createdAt: "c",
+        topicId: null,
+        version: null,
+      },
+      content: "body",
+      contentLength: 4,
+      offset: 0,
+      nextOffset: null,
+      tags: [],
+      links: { outgoing: [], incoming: [] },
+      ratings: { totalRatings: 0, averageRating: 0, corrections: 0 },
+    });
+    await main(["node", "libscope", "docs", "show", "d1"]);
+    const superseded = log.mock.calls.flat().join("\n");
+    expect(superseded).toContain("Status:    superseded by d2");
+    expect(superseded).toContain("Verified:  2030-01-02 03:04:05");
   });
 
   it("docs delete looks the document up, then deletes it", async () => {
@@ -459,6 +698,7 @@ describe("CLI command set", () => {
     const tested = new Set([
       ...SINGLE.map(([argv]) => commandPath(argv)),
       "docs delete",
+      "eval",
       "bulk delete",
       "bulk retag",
       "bulk move",

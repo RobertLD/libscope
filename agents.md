@@ -61,14 +61,14 @@ src/
 │   ├── middleware.ts      # Auth, rate limiting, CORS, body parsing
 │   └── server.ts          # HTTP server
 ├── web/                   # Dashboard server; dashboard.ts is one large template literal (do not edit)
-├── LibScope.ts            # SDK: LibScope.create(), add/search/ask/askStream/overview and namespaces
+├── LibScope.ts            # SDK: LibScope.create(), add/search/ask/askStream/evaluate/overview and namespaces
 │                          #   (docs, topics, tags, links, searches, packs, registries, connectors,
 │                          #   tasks, admin, analytics, webhooks) bound to operations
 ├── lite/                  # libscope/lite: createLite() preset, tree-sitter code chunker, normalizeRawInput
 ├── connectors/            # Notion, Slack, Confluence, Obsidian, OneNote, docs sites; registry.ts lists them
 ├── registry/              # Git-backed pack registries
-├── db/                    # better-sqlite3 + sqlite-vec; schema.ts has the migrations (schema version 19)
-├── providers/             # Embedding providers: local (384 dims), ollama, openai
+├── db/                    # better-sqlite3 + sqlite-vec; schema.ts has the migrations (schema version 22)
+├── providers/             # Embedding providers: local (384 dims), ollama, openai; reranker.ts (local cross-encoder)
 ├── config-schema.ts       # One zod schema: keys, defaults, env var names, docs table
 ├── config.ts              # loadConfig(), secrets.json, config set/unset
 ├── logger.ts              # pino
@@ -108,6 +108,7 @@ All errors extend `LibScopeError` from `src/errors.ts`:
 LibScopeError (base)
 ├── DatabaseError
 ├── EmbeddingError
+├── RerankerError
 ├── ValidationError     (REST 400)
 ├── FetchError          (REST 502)
 ├── ConfigError
@@ -268,7 +269,7 @@ Workflows in `.github/workflows/`:
 
 ## Surfaces
 
-- **MCP** (`src/mcp/server.ts`): 11 core tools (`search`, `ask`, `get-document`, `list-documents`, `overview`, `submit-document`, `update-document`, `delete-document`, `rate-document`, `link-documents`, `task`). `ask` is registered only with passthrough or a configured LLM. The admin toolset (`mcp.toolsets` or `LIBSCOPE_MCP_TOOLSETS=admin`) adds `sync`, `install-pack`, `list-packs` and `reindex-documents`. See `docs/reference/mcp-tools.md`. Test locally: `npm run build && npm run serve`.
+- **MCP** (`src/mcp/server.ts`): 13 core tools (`search`, `ask`, `get-document`, `grep-document`, `list-documents`, `overview`, `submit-document`, `update-document`, `mark-document`, `delete-document`, `rate-document`, `link-documents`, `task`). `ask` is registered only with passthrough or a configured LLM. The admin toolset (`mcp.toolsets` or `LIBSCOPE_MCP_TOOLSETS=admin`) adds `sync`, `install-pack`, `list-packs` and `reindex-documents`. See `docs/reference/mcp-tools.md`. Test locally: `npm run build && npm run serve`.
 - **CLI** (`src/cli/commands/*`): see `docs/reference/cli.md` or `libscope --help`.
 - **REST** (`src/api/routes.ts`): every route under `/api/v1` comes from an operation's `http` mapping. Long-running operations answer `202` with a task ID. See `docs/reference/rest-api.md`.
 - **SDK** (`src/LibScope.ts`): methods call the same operations. The package root exports only the class, its types, the provider interfaces and the errors.

@@ -109,6 +109,8 @@ describe("config keys", () => {
         "logging.level",
         "mcp.toolsets",
         "openai.apiKey",
+        "search.reranker",
+        "search.rerankTopN",
       ].sort(),
     );
   });
@@ -138,6 +140,17 @@ describe("config keys", () => {
       default: "none",
       env: ["LIBSCOPE_MCP_TOOLSETS"],
     });
+    expect(table.find((r) => r.key === "search.reranker")).toMatchObject({
+      type: "none | local",
+      default: "none",
+      env: ["LIBSCOPE_SEARCH_RERANKER"],
+      secret: false,
+    });
+    expect(table.find((r) => r.key === "search.rerankTopN")).toMatchObject({
+      type: "integer",
+      default: "20",
+      env: ["LIBSCOPE_SEARCH_RERANK_TOP_N"],
+    });
     expect(table.find((r) => r.key === "openai.apiKey")).toMatchObject({
       env: ["LIBSCOPE_OPENAI_API_KEY", "OPENAI_API_KEY"],
       secret: true,
@@ -163,6 +176,9 @@ describe("setUserConfigValue", () => {
     ["indexing.maxDocumentSize", "2048", 2048],
     ["indexing.allowPrivateUrls", "true", true],
     ["indexing.allowSelfSignedCerts", "0", false],
+    ["search.reranker", "local", "local"],
+    ["search.rerankTopN", "1", 1],
+    ["search.rerankTopN", "100", 100],
   ] as const)("sets %s in config.json", (key, input, expected) => {
     expect(setUserConfigValue(key, input)).toBe(expected);
     const [section = "", field = ""] = key.split(".");
@@ -191,6 +207,13 @@ describe("setUserConfigValue", () => {
     );
     expect(() => setUserConfigValue("llm.provider", "gemini")).toThrow(/one of: auto/);
     expect(() => setUserConfigValue("logging.level", "loud")).toThrow(/one of/);
+  });
+
+  it("rejects search values outside their range", () => {
+    expect(() => setUserConfigValue("search.reranker", "remote")).toThrow(/one of: none, local/);
+    expect(() => setUserConfigValue("search.rerankTopN", "0")).toThrow(/positive integer/);
+    expect(() => setUserConfigValue("search.rerankTopN", "101")).toThrow(/search\.rerankTopN/);
+    expect(() => setUserConfigValue("search.rerankTopN", "2.5")).toThrow(/positive integer/);
   });
 
   it("rejects non-boolean and non-numeric values", () => {

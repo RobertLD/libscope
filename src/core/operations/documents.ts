@@ -1,14 +1,17 @@
 import { z } from "zod";
 import { ValidationError } from "../../errors.js";
 import {
+  DOCUMENT_STATUSES,
   assertDocumentExists,
   countDocuments,
   deleteDocument,
   listDocuments,
+  markDocument,
   updateDocument,
   type Document,
 } from "../documents.js";
 import { getDocumentView } from "../document-view.js";
+import { grepDocument } from "../grep.js";
 import { detectIngestKind, ingest, isHttpUrl } from "../ingest.js";
 import { rateDocument } from "../ratings.js";
 import { addTagsToDocument, getDocumentTags, removeTagsFromDocument } from "../tags.js";
@@ -189,12 +192,50 @@ export const getDocumentOperation = defineOperation({
     getDocumentView(ctx.db, input.documentId, { offset: input.offset, maxLength: input.maxLength }),
 });
 
+export const grepDocumentOperation = defineOperation({
+  name: "grep-document",
+  group: "documents",
+  summary:
+    "Find the lines of one document that match a literal text or regular expression, with line numbers and context",
+  input: z.object({
+    documentId: s.documentId,
+    pattern: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe("Text to find in a line (one line, at most 500 characters)"),
+    regex: z
+      .boolean()
+      .default(false)
+      .describe("true: pattern is a JavaScript regular expression; false: literal text"),
+    ignoreCase: z.boolean().default(false).describe("Match upper and lower case alike"),
+    context: z
+      .number()
+      .int()
+      .min(0)
+      .max(10)
+      .default(2)
+      .describe("Lines to show before and after each matching line (0-10)"),
+    maxMatches: z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .default(50)
+      .describe("Matching lines to show; the result still counts all of them (max 200)"),
+  }),
+  annotations: { readOnly: true },
+  http: { method: "GET", path: "/documents/:documentId/grep" },
+  handler: (ctx, input) => grepDocument(ctx.db, input),
+});
+
 export const listDocumentsOperation = defineOperation({
   name: "list-documents",
   group: "documents",
   summary: "List documents (newest first) with optional filters",
   input: z.object({
     ...s.documentFilters,
+    status: z.enum(DOCUMENT_STATUSES).optional().describe("Only documents with this status"),
     limit: s.limit(50, 1000),
     offset: s.offset,
   }),
@@ -207,6 +248,7 @@ export const listDocumentsOperation = defineOperation({
       topicId: topicForFilter(ctx, input.topic),
       sourceType: input.sourceType,
       tags: input.tags,
+      status: input.status,
     };
     return {
       items: listDocuments(ctx.db, { ...filters, limit: input.limit, offset: input.offset }).map(
@@ -269,6 +311,33 @@ export const updateDocumentOperation = defineOperation({
   },
 });
 
+export const markDocumentOperation = defineOperation({
+  name: "mark-document",
+  group: "documents",
+  summary: "Mark a document verified, superseded (optionally by another document) or wrong",
+  input: z.object({
+    documentId: s.documentId,
+    status: z
+      .enum(DOCUMENT_STATUSES)
+      .optional()
+      .describe("current: valid; superseded: replaced by a newer document; wrong: incorrect"),
+    supersededBy: s.documentId
+      .nullable()
+      .optional()
+      .describe("Replacement document ID; implies status superseded (null clears it)"),
+    verified: z
+      .boolean()
+      .optional()
+      .describe("true: record now as the time the content was checked; false: clear it"),
+  }),
+  http: { method: "POST", path: "/documents/:documentId/mark" },
+  handler(ctx, input) {
+    const { documentId, ...mark } = input;
+    markDocument(ctx.db, documentId, mark);
+    return getDocumentView(ctx.db, documentId, { maxLength: 0 });
+  },
+});
+
 export const deleteDocumentOperation = defineOperation({
   name: "delete-document",
   group: "documents",
@@ -327,8 +396,10 @@ export const rollbackDocumentOperation = defineOperation({
 export const documentOperations = [
   addOperation,
   getDocumentOperation,
+  grepDocumentOperation,
   listDocumentsOperation,
   updateDocumentOperation,
+  markDocumentOperation,
   deleteDocumentOperation,
   rateDocumentOperation,
   documentHistoryOperation,

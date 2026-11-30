@@ -21,11 +21,13 @@ import {
   deleteDocumentOperation,
   getDocumentOperation,
   getTaskOperation,
+  grepDocumentOperation,
   installPackOperation,
   linkDocumentsOperation,
   listDocumentsOperation,
   listPacksOperation,
   listTasksOperation,
+  markDocumentOperation,
   overviewOperation,
   rateDocumentOperation,
   reindexOperation,
@@ -39,6 +41,7 @@ import {
   type OperationAnnotations,
   type OperationContext,
 } from "../core/operations/index.js";
+import { SEARCH_DETAILS } from "../core/search.js";
 import { initLogger, type LogLevel } from "../logger.js";
 import { textResult, withErrorHandling } from "./errors.js";
 import * as fmt from "./format.js";
@@ -59,6 +62,8 @@ export interface OperationToolOptions<O> {
   description?: string | undefined;
   /** Operation input fields the tool does not offer. */
   omit?: readonly string[] | undefined;
+  /** Input fields whose schema the tool replaces, for example to give a different default. */
+  overrides?: Readonly<Record<string, z.ZodType>> | undefined;
   format: Formatter<O>;
 }
 
@@ -84,8 +89,9 @@ function shapeOf(op: Operation): Record<string, z.ZodType> {
 }
 
 /**
- * Register `op` as an MCP tool. The input schema is the operation's, minus `omit`; a
- * long-running operation also gets an `async` flag that runs it as a background task.
+ * Register `op` as an MCP tool. The input schema is the operation's, minus `omit` and with
+ * `overrides` in place of the fields they name; a long-running operation also gets an `async`
+ * flag that runs it as a background task.
  */
 export function registerOperationTool<S extends z.ZodObject, O>(
   server: McpServer,
@@ -97,9 +103,15 @@ export function registerOperationTool<S extends z.ZodObject, O>(
   const shape = Object.fromEntries(
     Object.entries(shapeOf(op as unknown as Operation)).filter(([key]) => !omit.has(key)),
   );
+  const name = options.name ?? op.name;
+  for (const [key, schema] of Object.entries(options.overrides ?? {})) {
+    if (!(key in shape)) {
+      throw new Error(`Tool ${name} overrides "${key}", which is not one of its input fields`);
+    }
+    shape[key] = schema;
+  }
   const background = op.annotations?.longRunning === true;
   if (background) shape["async"] = asyncField;
-  const name = options.name ?? op.name;
   server.registerTool(
     name,
     {
@@ -204,7 +216,11 @@ export function buildInstructions(options: {
     "",
     "Workflow:",
     "1. search {query} finds relevant chunks. Every result has a documentId and chunkId. Narrow with topic, library, version, sourceType, tags or minRating; page with offset. search {relatedTo: documentId or chunkId} finds similar content.",
+    '   Results are short excerpts around the match. Pass detail: "full" for whole chunks, or read on with get-document or grep-document.',
+    "   The first line gives the confidence of the page. high: a result contains most of the query terms, or the reranker judged it an answer. medium: a partial match. low: unverified; no result shares enough terms with the query, so treat the results as unrelated unless they read as an answer (a paraphrase with no shared term is low). none: the reranker scored every result and found no answer; none is reported only when a reranker is configured (search.reranker).",
+    "   Documents marked wrong are left out and superseded ones rank lower (documentStatus: any turns both off). When a result shows 'status: superseded by <documentId>', read that document instead.",
     "2. get-document {documentId} reads a document with its tags, links and ratings. Long documents are paged: pass maxLength, then the offset shown as 'next page'.",
+    "   grep-document {documentId, pattern} returns only the lines of a document that contain the pattern (regex: true for a regular expression), with line numbers and context: use it to find an exact value, name or code in a long document.",
     "3. rate-document {documentId, rating 1-5} after you use a document; add feedback or suggestedCorrection when it is wrong or out of date.",
   ];
   if (options.ask) {
@@ -218,6 +234,7 @@ export function buildInstructions(options: {
     "- submit-document adds inline content (with title), a web page (url), a site crawl (url + spider: true) or a public repository URL.",
     '- Slow work (crawls, repositories) accepts async: true and returns a taskId. Poll task {"action": "status", taskId} until the status is completed or failed; task {"action": "cancel"} stops it.',
     "- overview shows counts, topics, installed packs and index health. list-documents pages through documents (offset, total).",
+    "- mark-document {documentId} records what you learn about a document: verified: true after you check that its content is right, status: wrong when it is incorrect, supersededBy: documentId when a newer document replaces it.",
     '- update-document (including tags), delete-document and link-documents {"action": "create" | "delete"} maintain the knowledge base. Deleting cannot be undone.',
   );
   if (options.admin) {
@@ -254,10 +271,16 @@ type AddTool = <S extends z.ZodObject, O>(
   options: OperationToolOptions<O>,
 ) => void;
 
-/** Register the 11 core tools (10 when `ask` is unavailable), except `task`. */
+/** Register the 13 core tools (12 when `ask` is unavailable), except `link-documents` and `task`. */
 function registerCoreTools(ctx: OperationContext, withAsk: boolean, add: AddTool): void {
   add(searchOperation, {
     format: fmt.formatSearchResults,
+    overrides: {
+      detail: z
+        .enum(SEARCH_DETAILS)
+        .default("snippet")
+        .describe("snippet (default): a short excerpt around the match; full: the whole chunk"),
+    },
     description:
       "Search the knowledge base by meaning and keywords (query), or find content similar to a document or chunk (relatedTo). Results carry documentId and chunkId.",
   });
@@ -270,6 +293,7 @@ function registerCoreTools(ctx: OperationContext, withAsk: boolean, add: AddTool
     });
   }
   add(getDocumentOperation, { format: fmt.formatDocumentView });
+  add(grepDocumentOperation, { format: fmt.formatGrep });
   add(listDocumentsOperation, { format: fmt.formatDocumentList });
   add(overviewOperation, { format: fmt.formatOverview });
   add(addOperation, {
@@ -280,6 +304,7 @@ function registerCoreTools(ctx: OperationContext, withAsk: boolean, add: AddTool
     format: fmt.formatIngestResult,
   });
   add(updateDocumentOperation, { format: fmt.formatDocumentUpdated });
+  add(markDocumentOperation, { format: fmt.formatDocumentMarked });
   add(deleteDocumentOperation, { format: fmt.formatDocumentDeleted });
   add(rateDocumentOperation, { format: fmt.formatRating });
 }

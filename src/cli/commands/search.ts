@@ -1,27 +1,29 @@
 /** `libscope search` (including interactive mode) and `libscope ask`. */
-import type { Command } from "commander";
-import type { ListResult } from "../../core/operations/index.js";
+import { Option, type Command } from "commander";
 import { askOperation, searchOperation } from "../../core/operations/index.js";
+import type { SearchPage } from "../../core/operations/search.js";
+import { confidenceNote } from "../../core/relevance.js";
 import type { AnswerResult } from "../../core/rag.js";
-import type { SearchResult } from "../../core/search.js";
+import { SEARCH_DETAILS, type SearchResult } from "../../core/search.js";
 import { ValidationError } from "../../errors.js";
 import { startInteractiveSearch } from "../repl.js";
 import { addDocumentOptions, defined, documentInput, type DocumentFlags } from "../options.js";
 import { isJsonOutput, libraryLabel, preview, run } from "../run.js";
 
-/** One search hit: title, score, IDs, metadata and a content preview. */
+/** One search hit: title, relevance level, score, IDs, metadata, citation and a content preview. */
 export function printSearchItem(r: SearchResult): void {
-  console.log(`\n── ${r.title} (score ${r.score.toFixed(2)})`);
+  const level = r.relevance ? `relevance ${r.relevance.level}, ` : "";
+  console.log(`\n── ${r.title} (${level}score ${r.score.toFixed(2)})`);
   console.log(`   document ${r.documentId}  chunk ${r.chunkId}`);
-  const meta = [r.library ? libraryLabel(r.library, r.version) : "", r.url ?? ""];
-  const metaLine = meta.filter(Boolean).join(" | ");
-  if (metaLine) console.log(`   ${metaLine}`);
+  if (r.library) console.log(`   ${libraryLabel(r.library, r.version)}`);
+  const cite = [r.citation.label, r.citation.source ?? ""];
+  console.log(`   ${cite.filter(Boolean).join(" | ")}`);
   for (const c of r.contextBefore ?? []) console.log(`   ↑ ${preview(c.content, 120)}`);
   console.log(`   ${preview(r.content)}`);
   for (const c of r.contextAfter ?? []) console.log(`   ↓ ${preview(c.content, 120)}`);
 }
 
-export function printSearchResults(result: ListResult<SearchResult>): void {
+export function printSearchResults(result: SearchPage): void {
   if (result.items.length === 0) {
     console.log("No results.");
     return;
@@ -29,6 +31,10 @@ export function printSearchResults(result: ListResult<SearchResult>): void {
   const first = result.offset + 1;
   const last = result.offset + result.items.length;
   console.log(`Results ${first}-${last} of ${result.total}:`);
+  if (result.confidence !== undefined) {
+    const note = confidenceNote(result.confidence);
+    console.log(`Confidence: ${result.confidence}${note ? ` (${note})` : ""}`);
+  }
   result.items.forEach(printSearchItem);
 }
 
@@ -57,6 +63,10 @@ interface SearchFlags extends DocumentFlags {
   minRating?: number;
   maxPerDoc?: number;
   context?: number;
+  anyStatus?: boolean;
+  /** Commander sets this to true unless --no-rerank is given. */
+  rerank?: boolean;
+  detail?: string;
 }
 
 export function searchInput(
@@ -71,6 +81,9 @@ export function searchInput(
     minRating: flags.minRating,
     maxChunksPerDocument: flags.maxPerDoc,
     contextChunks: flags.context,
+    documentStatus: flags.anyStatus === true ? "any" : undefined,
+    rerank: flags.rerank === false ? false : undefined,
+    detail: flags.detail,
   });
 }
 
@@ -96,6 +109,14 @@ export function register(program: Command): void {
     .option("--min-rating <n>", "Only documents rated at least this (1-5)", Number)
     .option("--max-per-doc <n>", "At most this many chunks per document", Number)
     .option("--context <n>", "Neighbouring chunks to show around each result (0-2)", Number)
+    .option("--any-status", "Ignore document status: include wrong and do not lower superseded")
+    .option("--no-rerank", "Skip the configured reranker (search.reranker) for this search")
+    .addOption(
+      new Option(
+        "--detail <detail>",
+        "snippet: a short excerpt around the match; full: the whole chunk (default full)",
+      ).choices(SEARCH_DETAILS),
+    )
     .action(async (query: string | undefined, flags: SearchFlags) => {
       if (query === undefined && flags.related === undefined) {
         if (!process.stdin.isTTY || isJsonOutput()) {

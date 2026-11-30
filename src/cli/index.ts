@@ -28,6 +28,7 @@ import { register as registerConfig } from "./commands/config.js";
 import { register as registerConnectors } from "./commands/connectors.js";
 import { register as registerDoctor } from "./commands/doctor.js";
 import { register as registerDocs } from "./commands/docs.js";
+import { register as registerEval } from "./commands/eval.js";
 import { register as registerPack } from "./commands/pack.js";
 import { register as registerRegistry } from "./commands/registry.js";
 import { register as registerSearch } from "./commands/search.js";
@@ -65,6 +66,7 @@ program
 
 registerAdd(program);
 registerSearch(program);
+registerEval(program);
 registerDocs(program);
 registerTopics(program);
 registerSearches(program);

@@ -73,6 +73,7 @@ export default defineConfig({
         {
           text: "Features",
           items: [
+            { text: "Document Lifecycle", link: "/guide/document-lifecycle" },
             { text: "Web Dashboard", link: "/guide/dashboard" },
             { text: "Webhooks", link: "/guide/webhooks" },
           ],
@@ -81,6 +82,7 @@ export default defineConfig({
           text: "Deep Dives",
           items: [
             { text: "How Search Works", link: "/guide/how-search-works" },
+            { text: "Evaluating Search", link: "/guide/evaluating-search" },
             { text: "Architecture", link: "/guide/architecture" },
             { text: "Troubleshooting", link: "/guide/troubleshooting" },
           ],

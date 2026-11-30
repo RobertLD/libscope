@@ -2,12 +2,12 @@
 
 LibScope exposes its knowledge base over the Model Context Protocol. Any MCP client (Claude, Cursor, VS Code, and others) can call these tools. See [MCP Setup](/guide/mcp-setup) to connect a client.
 
-The server has 11 core tools. Four admin tools are available when you enable the admin toolset. Each tool is generated from a LibScope operation, so its parameters, defaults and validation are the same as in the CLI, the REST API and the SDK.
+The server has 13 core tools. Four admin tools are available when you enable the admin toolset. Each tool is generated from a LibScope operation, so its parameters, defaults and validation are the same as in the CLI, the REST API and the SDK.
 
 ## Workflow
 
-1. `search` finds chunks. Each result shows a `documentId` and a `chunkId`.
-2. `get-document` reads a document with its tags, links and ratings. For a long document, set `maxLength`, then pass the `offset` that the output shows as "next page".
+1. `search` finds chunks. Each result shows a `documentId` and a `chunkId`, and a short excerpt of the chunk around the match. Pass `detail: "full"` for whole chunks.
+2. `get-document` reads a document with its tags, links and ratings. For a long document, set `maxLength`, then pass the `offset` that the output shows as "next page". `grep-document` returns only the lines of a document that match a text or regular expression.
 3. `rate-document` records whether a document was useful, wrong or out of date.
 
 The server sends these steps to the client as its `instructions`, so the assistant knows the workflow without extra prompting.
@@ -66,21 +66,24 @@ Search the knowledge base by meaning and keywords (query), or find content simil
 
 Annotations: read-only.
 
-| Parameter              | Type                                                  | Required | Description                                                                 |
-| ---------------------- | ----------------------------------------------------- | -------- | --------------------------------------------------------------------------- |
-| `query`                | string                                                |          | What to search for                                                          |
-| `relatedTo`            | string                                                |          | Document or chunk ID: return similar content instead of running a query     |
-| `topic`                | string                                                |          | Topic ID or name                                                            |
-| `library`              | string                                                |          | Library name                                                                |
-| `version`              | string                                                |          | Library version                                                             |
-| `sourceType`           | `library` \| `topic` \| `manual` \| `model-generated` |          | Document source type                                                        |
-| `tags`                 | string[]                                              |          | Only documents carrying all of these tags                                   |
-| `minRating`            | number                                                |          | Minimum average rating                                                      |
-| `limit`                | integer                                               |          | Maximum results (default 10, max 100)                                       |
-| `offset`               | integer                                               |          | Results to skip (paging). Default: `0`.                                     |
-| `maxChunksPerDocument` | integer                                               |          | At most this many chunks per document (default: no limit)                   |
-| `contextChunks`        | integer                                               |          | Neighbouring chunks to include before and after each result. Default: `0`.  |
-| `diversity`            | number                                                |          | Query search: MMR reranking, 0 = relevance only (default), 1 = most diverse |
+| Parameter              | Type                                                  | Required | Description                                                                                                              |
+| ---------------------- | ----------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `query`                | string                                                |          | What to search for                                                                                                       |
+| `relatedTo`            | string                                                |          | Document or chunk ID: return similar content instead of running a query                                                  |
+| `topic`                | string                                                |          | Topic ID or name                                                                                                         |
+| `library`              | string                                                |          | Library name                                                                                                             |
+| `version`              | string                                                |          | Library version                                                                                                          |
+| `sourceType`           | `library` \| `topic` \| `manual` \| `model-generated` |          | Document source type                                                                                                     |
+| `tags`                 | string[]                                              |          | Only documents carrying all of these tags                                                                                |
+| `minRating`            | number                                                |          | Minimum average rating                                                                                                   |
+| `limit`                | integer                                               |          | Maximum results (default 10, max 100)                                                                                    |
+| `offset`               | integer                                               |          | Results to skip (paging). Default: `0`.                                                                                  |
+| `maxChunksPerDocument` | integer                                               |          | At most this many chunks per document (default: no limit)                                                                |
+| `contextChunks`        | integer                                               |          | Neighbouring chunks to include before and after each result. Default: `0`.                                               |
+| `diversity`            | number                                                |          | Query search: MMR reranking, 0 = relevance only (default), 1 = most diverse. No effect when the configured reranker runs |
+| `documentStatus`       | `default` \| `any`                                    |          | default: documents marked wrong are left out and superseded ones rank lower; any: status is ignored                      |
+| `rerank`               | boolean                                               |          | false: skip the configured reranker for this search. Queries with fewer than 3 search terms are never reranked           |
+| `detail`               | `snippet` \| `full`                                   |          | snippet (default): a short excerpt around the match; full: the whole chunk                                               |
 
 ### ask
 
@@ -112,6 +115,21 @@ Annotations: read-only.
 | `offset`     | integer |          | Character offset into the content. Default: `0`.       |
 | `maxLength`  | integer |          | Maximum characters of content to return (default: all) |
 
+### grep-document
+
+Find the lines of one document that match a literal text or regular expression, with line numbers and context
+
+Annotations: read-only.
+
+| Parameter    | Type    | Required | Description                                                                              |
+| ------------ | ------- | -------- | ---------------------------------------------------------------------------------------- |
+| `documentId` | string  | yes      | Document ID                                                                              |
+| `pattern`    | string  | yes      | Text to find in a line (one line, at most 500 characters)                                |
+| `regex`      | boolean |          | true: pattern is a JavaScript regular expression; false: literal text. Default: `false`. |
+| `ignoreCase` | boolean |          | Match upper and lower case alike. Default: `false`.                                      |
+| `context`    | integer |          | Lines to show before and after each matching line (0-10). Default: `2`.                  |
+| `maxMatches` | integer |          | Matching lines to show; the result still counts all of them (max 200). Default: `50`.    |
+
 ### list-documents
 
 List documents (newest first) with optional filters
@@ -125,6 +143,7 @@ Annotations: read-only.
 | `version`    | string                                                |          | Library version                           |
 | `sourceType` | `library` \| `topic` \| `manual` \| `model-generated` |          | Document source type                      |
 | `tags`       | string[]                                              |          | Only documents carrying all of these tags |
+| `status`     | `current` \| `superseded` \| `wrong`                  |          | Only documents with this status           |
 | `limit`      | integer                                               |          | Maximum results (default 50, max 1000)    |
 | `offset`     | integer                                               |          | Results to skip (paging). Default: `0`.   |
 
@@ -182,6 +201,19 @@ Annotations: not destructive, idempotent.
 | `url`        | string (uri) \| null |          | New URL (null clears it)                 |
 | `topic`      | string \| null       |          | New topic ID or name (null clears it)    |
 | `tags`       | string[]             |          | Replace the document's tags with these   |
+
+### mark-document
+
+Mark a document verified, superseded (optionally by another document) or wrong
+
+Annotations: not destructive.
+
+| Parameter      | Type                                 | Required | Description                                                                |
+| -------------- | ------------------------------------ | -------- | -------------------------------------------------------------------------- |
+| `documentId`   | string                               | yes      | Document ID                                                                |
+| `status`       | `current` \| `superseded` \| `wrong` |          | current: valid; superseded: replaced by a newer document; wrong: incorrect |
+| `supersededBy` | string \| null                       |          | Replacement document ID; implies status superseded (null clears it)        |
+| `verified`     | boolean                              |          | true: record now as the time the content was checked; false: clear it      |
 
 ### delete-document
 
