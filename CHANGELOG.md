@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1](https://github.com/RobertLD/libscope/compare/v2.1.0...v2.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **quality:** use String#replaceAll for global replacements (S7781) ([#545](https://github.com/RobertLD/libscope/issues/545)) ([c054c19](https://github.com/RobertLD/libscope/commit/c054c1997c28598ce20aad533c7445fecc649504))
+
 ## [2.1.0](https://github.com/RobertLD/libscope/compare/v2.0.1...v2.1.0) (2026-11-30)
 
 
