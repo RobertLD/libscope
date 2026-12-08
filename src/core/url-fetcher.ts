@@ -216,7 +216,7 @@ async function fetchWithRedirects(
     } as RequestInit);
 
     const parsed = new URL(current);
-    const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+    const hostname = parsed.hostname.replaceAll(/^\[|\]$/g, "");
     await checkDnsRebinding(hostname, allowPrivateUrls);
 
     if (response.status >= 300 && response.status < 400) {
@@ -347,7 +347,7 @@ function titleFromUrl(url: string): string {
     const path = parsed.pathname.replace(/\/$/, "");
     const last = path.split("/").pop();
     if (last) {
-      return last.replace(/[-_]/g, " ").replace(/\.\w+$/, "");
+      return last.replaceAll(/[-_]/g, " ").replace(/\.\w+$/, "");
     }
     return parsed.hostname;
   } catch {

@@ -227,7 +227,7 @@ function resolveEmbeds(
   fileMap: Map<string, string>,
   _visited: Set<string> = new Set(),
 ): string {
-  return body.replace(
+  return body.replaceAll(
     /!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g,
     (_match, link: string, display?: string) => {
       const target = fileMap.get(link.toLowerCase());
