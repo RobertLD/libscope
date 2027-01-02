@@ -61,7 +61,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
-    "@huggingface/tokenizers": "^0.2.0",
+    "@huggingface/tokenizers": "^0.3.0",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "better-sqlite3": "^12.11.1",
     "commander": "^15.0.0",
